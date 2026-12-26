@@ -18,6 +18,7 @@ import { createPane } from "./pane.ts";
 import type { Pane, PaneAction } from "./pane.ts";
 import { createRex, RexError } from "./rex.ts";
 import type { ConnectionStatus } from "./rex.ts";
+import { createSelection } from "./selection.ts";
 import { createSessionFinder, newerView, shellLayout } from "./session.ts";
 import { listenForShortcuts } from "./shortcuts.ts";
 import type { ShortcutAction } from "./shortcuts.ts";
@@ -111,11 +112,10 @@ const panes = new Map<string, Pane>();
 const titles = new Map<string, Title>();
 let home = "";
 const tabs = new Map<string, ReturnType<typeof createTab>>();
+const selection = createSelection();
 let view: SessionView | null = null;
 
-const activeWindow = () =>
-  view?.windows?.find((each) => each.window_id === view?.active_window_id) ??
-  view?.windows?.[0];
+const activeWindow = () => selection.windowOf(view);
 
 const focusedBlock = (window: RexWindow) =>
   window.focused_block_id ?? window.layers?.[0]?.blocks?.[0]?.block_id;
@@ -187,38 +187,60 @@ const inSession = <Result>(run: (sessionId: string) => Promise<Result>) => {
   }
 };
 
+const moveTo = (move: () => void) => {
+  move();
+  render();
+  followFocus();
+};
+
 const split = (direction: "horizontal" | "vertical", blockId?: string) => {
-  inSession(
-    async (sessionId) =>
-      await call("session.new_split", {
-        direction,
-        focus: true,
-        layout: shellLayout(cwd),
-        session_id: sessionId,
-        side: "after",
-        ...(blockId !== undefined && { anchor_id: blockId }),
-      })
-  );
+  const window = activeWindow();
+  const anchor = blockId ?? (window && focusedBlock(window));
+
+  inSession(async (sessionId) => {
+    const { block_ids: added } = await call("session.new_split", {
+      direction,
+      focus: false,
+      layout: shellLayout(cwd),
+      session_id: sessionId,
+      side: "after",
+      ...(anchor !== undefined && { anchor_id: anchor }),
+    });
+
+    const [first] = added ?? [];
+
+    if (first !== undefined) {
+      moveTo(() => {
+        selection.focus(first);
+      });
+    }
+  });
+};
+
+const step = (offset: number) => {
+  const current = view;
+
+  if (current !== null) {
+    moveTo(() => {
+      selection.step(current, offset);
+    });
+  }
+};
+
+const toggleZoom = (blockId: string | undefined) => {
+  if (blockId !== undefined) {
+    moveTo(() => {
+      selection.toggleZoom(blockId);
+    });
+  }
 };
 
 const SHORTCUT_RUNNERS: Record<ShortcutAction, () => void> = {
   nextPane: () => {
-    inSession(
-      async (sessionId) =>
-        await call("session.focus_next_pane", {
-          session_id: sessionId,
-          wrap: true,
-        })
-    );
+    step(1);
   },
   previousPane: () => {
-    inSession(
-      async (sessionId) =>
-        await call("session.focus_previous_pane", {
-          session_id: sessionId,
-          wrap: true,
-        })
-    );
+    step(-1);
   },
   splitDown: () => {
     split("vertical");
@@ -227,10 +249,8 @@ const SHORTCUT_RUNNERS: Record<ShortcutAction, () => void> = {
     split("horizontal");
   },
   toggleZoom: () => {
-    inSession(
-      async (sessionId) =>
-        await call("session.zoom_block", { session_id: sessionId })
-    );
+    const window = activeWindow();
+    toggleZoom(window && focusedBlock(window));
   },
 };
 
@@ -247,13 +267,9 @@ const createTab = (windowId: string) => {
   item.append(select, close);
 
   select.addEventListener("click", () => {
-    inSession(
-      async (sessionId) =>
-        await call("session.focus_window", {
-          session_id: sessionId,
-          window_id: windowId,
-        })
-    );
+    moveTo(() => {
+      selection.select(windowId);
+    });
   });
   close.addEventListener("click", () => {
     inSession(
@@ -269,7 +285,7 @@ const createTab = (windowId: string) => {
 };
 
 const renderTabs = () => {
-  const windows = view?.windows ?? [];
+  const windows = (view?.windows ?? []).map((each) => selection.own(each));
   const hasTabs = windows.length > 1;
   ui.bar.hidden = !hasTabs && appearance.panes.hasHeaders;
   root.classList.toggle("has-tabs", hasTabs);
@@ -321,13 +337,7 @@ const runPaneAction = (action: PaneAction, blockId: string) => {
       split("horizontal", blockId);
     },
     toggleZoom: () => {
-      inSession(
-        async (sessionId) =>
-          await call("session.zoom_block", {
-            block_id: blockId,
-            session_id: sessionId,
-          })
-      );
+      toggleZoom(blockId);
     },
   };
 
@@ -351,16 +361,9 @@ const paneFor = (sessionId: string, { blockId }: Placement) => {
       runPaneAction(action, blockId);
     },
     onFocus: () => {
-      const window = activeWindow();
-
-      if (window && window.focused_block_id !== blockId) {
-        void act(
-          async () =>
-            await call("session.focus_block", {
-              block_id: blockId,
-              session_id: sessionId,
-            })
-        );
+      if (activeWindow()?.focused_block_id !== blockId) {
+        selection.focus(blockId);
+        render();
       }
     },
   });
@@ -503,6 +506,20 @@ const forget = () => {
   render();
 };
 
+const addTab = async (sessionId: string) => {
+  const { window_id: added } = await call("session.new_window", {
+    focus: false,
+    layout: shellLayout(cwd),
+    session_id: sessionId,
+  });
+
+  if (added !== undefined && added !== null) {
+    moveTo(() => {
+      selection.select(added);
+    });
+  }
+};
+
 const connect = async () => {
   const sessionId = await findSession();
 
@@ -520,10 +537,7 @@ const connect = async () => {
     isOpening = false;
 
     if ((attached.windows ?? []).length === 0) {
-      await call("session.new_window", {
-        layout: shellLayout(cwd),
-        session_id: sessionId,
-      });
+      await addTab(sessionId);
     }
   }
 };
@@ -536,13 +550,9 @@ const newTerminal = () => {
   }
 
   const sessionId = view.session_id;
-  void act(
-    async () =>
-      await call("session.new_window", {
-        layout: shellLayout(cwd),
-        session_id: sessionId,
-      })
-  );
+  void act(async () => {
+    await addTab(sessionId);
+  });
 };
 
 let refreshing = false;

@@ -77,3 +77,8 @@ export const placePanes = (window: RexWindow) =>
   (window.layers ?? []).flatMap((layer, depth) =>
     placeLayer(layer, depth, window)
   );
+
+export const terminalsIn = (window: RexWindow) =>
+  placePanes({ ...window, tiled_zoomed_block_id: null, zoomed_block_id: null })
+    .filter((placement) => placement.terminal)
+    .map((placement) => placement.blockId);

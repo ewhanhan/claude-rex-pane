@@ -89,11 +89,6 @@ export const results = {
   "session.attach": z.object({ view: sessionView }),
   "session.close_window": z.object({ revision: z.number() }),
   "session.create": z.object({ session_id: z.string() }),
-  "session.focus_block": z.object({ revision: z.number() }),
-  "session.focus_direction": z.object({ revision: z.number() }),
-  "session.focus_next_pane": z.object({ revision: z.number() }),
-  "session.focus_previous_pane": z.object({ revision: z.number() }),
-  "session.focus_window": z.object({ revision: z.number() }),
   "session.list": z.object({
     sessions: z
       .array(z.object({ label: z.string().optional(), session_id: z.string() }))
@@ -103,7 +98,6 @@ export const results = {
   "session.new_window": z.object({ window_id: z.string().nullish() }),
   "session.own_block": z.unknown(),
   "session.view": sessionView,
-  "session.zoom_block": z.object({ zoomed: z.boolean() }),
 } as const;
 
 export type RexMethod = keyof typeof results;
@@ -193,11 +187,6 @@ export interface RexParams {
     readonly initial_windows: readonly { readonly layout: Layout }[];
     readonly label: string;
   };
-  "session.focus_block": InBlock;
-  "session.focus_direction": InSession & { readonly direction: string };
-  "session.focus_next_pane": InSession & { readonly wrap: boolean };
-  "session.focus_previous_pane": InSession & { readonly wrap: boolean };
-  "session.focus_window": InSession & { readonly window_id: string };
   "session.list": NoArgs;
   "session.new_split": InSession & {
     readonly anchor_id?: string;
@@ -206,13 +195,15 @@ export interface RexParams {
     readonly layout: Layout;
     readonly side: "after" | "before";
   };
-  "session.new_window": InSession & { readonly layout: Layout };
+  "session.new_window": InSession & {
+    readonly focus: boolean;
+    readonly layout: Layout;
+  };
   "session.own_block": InSession & {
     readonly block_ids: readonly string[];
     readonly mode: "request" | "take";
   };
   "session.view": InSession;
-  "session.zoom_block": InSession & { readonly block_id?: string };
 }
 
 const blockEvent = z.object({
