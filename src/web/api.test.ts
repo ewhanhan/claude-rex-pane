@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { controlMessage, performRequest, serverEvent } from "./api.ts";
+import {
+  controlFrame,
+  controlMessage,
+  performRequest,
+  serverEvent,
+} from "./api.ts";
 
 describe("control messages", () => {
   it("reads an error response, which has no payload", () => {
@@ -21,4 +26,21 @@ describe("control messages", () => {
       performRequest.parse({ action: "pane.split", call_id: "2" })
     ).toStrictEqual({ action: "pane.split", call_id: "2" });
   });
+
+  it.each([
+    '{"type":"response","id":"1","error":{"code":"nope"}}',
+    '{"type":"response","id":"1","error":"nope"}',
+  ])("still names the request when the answer is %s", (text) => {
+    expect(controlFrame.parse(text)).toStrictEqual({
+      id: "1",
+      type: "unreadable",
+    });
+  });
+
+  it.each(["", "not json", "[]", '{"type":"later"}', '{"type":"response"}'])(
+    "rejects %j without throwing",
+    (text) => {
+      expect(controlFrame.safeParse(text).success).toBeFalsy();
+    }
+  );
 });

@@ -25,6 +25,7 @@ These were checked and do not hold.
 2. A failed `tabs_select` after a same-origin navigate does not make the next toggle open another tab. The next lookup matches the origin already on the tab.
 3. History pieces do not copy the growing string once per piece. An eof or empty read returns before the measuring encode. The final piece is not encoded. Building the string with `+` does not keep a per-piece copy of the growing tail.
 4. A throw from the opening `session.new_window` does not leave the pane blank. `show` has already rendered, and `isOpening` is cleared before `addTab`. The empty state can show, and New terminal can try again. See `connect` in `src/web/app.ts`.
+5. A history read that fails because the control connection dropped is not lost. Rex also closes the data socket, with code 1001. The feed then starts over with a new ticket and reads the whole history. The console warning comes from the abandoned read. Checked with real Rex on 2026-12-26.
 
 These were real on the commit and are already changed in the dirty tree. Do not file them again. Do verify the fix if you touch the same code.
 
@@ -100,7 +101,9 @@ Expected: the exit line survives the screen snapshot and the history replace, or
 
 ## 6. A short 0x81 welcome throws and leaves the feed connecting
 
-Still present. `src/web/feed.ts` `welcome`, lines 263–284. `WELCOME` is `0x81`. `NONCE_AT` is 24.
+Fixed on 2026-12-26. `readWelcome` in `src/web/rex/handshake.ts` checks the length. If the first message isn't a whole welcome, the feed closes the socket and starts over with a new ticket. The rest of this entry describes the old code.
+
+`WELCOME` is `0x81`. `NONCE_AT` is 24.
 
 If the first byte is `0x81`, the code calls `getBigUint64(24)` with no length check. `Uint8Array.of(0x81)`, or any 1–31 byte frame starting with `0x81`, throws `RangeError`. The `onMessage` path does not catch it. `rejected` stays false. The socket stays open. `enter` never runs, so the feed stays `connecting`. A 32-byte frame continues into `live`.
 
@@ -154,7 +157,9 @@ Expected: a `?` segment suppresses only the query reply. Color sets in the same 
 
 ## 11. A bad Rex control frame throws or leaves the call hanging
 
-Still present. `src/web/rex.ts` `receive` line 80. The message listener (line 116) calls `receive` with no try.
+Fixed on 2026-12-26. `controlFrame` in `src/web/api.ts` never throws. A message that can't be read is skipped with a console warning. A response that can't be read rejects its own call at once with the code `unreadable`. The rest of this entry describes the old code.
+
+The message listener calls `receive` with no try.
 
 `JSON.parse(text)` throws `SyntaxError` on a non-JSON text frame, out of the socket listener.
 

@@ -1,7 +1,12 @@
 import type { z } from "zod";
 
-import { controlMessage, resultSchemas } from "./api.ts";
-import type { RexMethod, RexParams, ServerEvent } from "./api.ts";
+import { controlFrame, resultSchemas } from "./api.ts";
+import type {
+  controlMessage,
+  RexMethod,
+  RexParams,
+  ServerEvent,
+} from "./api.ts";
 
 const DELAYS = [250, 500, 1000, 2000, 4000];
 const API_REVISION = 40;
@@ -16,8 +21,9 @@ const CLIENT = {
 export type ConnectionStatus = "connected" | "connecting" | "reconnecting";
 
 /**
- * Two codes are the page's own. `disconnected` means that the request never left
- * the page. `interrupted` means that Rex may have received it.
+ * Three codes are the page's own. `disconnected` means that the request never
+ * left the page. `interrupted` means that Rex may have received it. `unreadable`
+ * means that Rex answered, but the page can't read the answer.
  */
 export class RexError extends Error {
   readonly code: string;
@@ -81,9 +87,11 @@ export const createRex = (url: string) => {
   let lastId = 0;
 
   const receive = (text: string, listeners: Listeners) => {
-    const { data: message } = controlMessage.safeParse(JSON.parse(text));
+    const { data: message } = controlFrame.safeParse(text);
 
     if (message === undefined) {
+      console.warn("Rex pane: a message from Rex could not be read.");
+
       return;
     }
 
@@ -99,7 +107,13 @@ export const createRex = (url: string) => {
       const request = waiting.get(message.id);
       waiting.delete(message.id);
 
-      request?.resolve(message);
+      if (message.type === "response") {
+        request?.resolve(message);
+      } else {
+        request?.reject(
+          new RexError("unreadable", "The answer from Rex could not be read")
+        );
+      }
     }
   };
 

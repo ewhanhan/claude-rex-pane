@@ -62,7 +62,7 @@ Keep `bench` and `src/server` in separate configs. `bench` loads the types of xt
 
 Change these with care, because something outside the program relies on each one.
 
-- **Rex's protocol.** Rex owns it. `src/web/api.ts` describes its messages, and `src/web/rex.ts` names the API revision. `src/web/feed.ts` and `src/web/stream.ts` know the layout of the data socket's bytes.
+- **Rex's protocol.** Rex owns it. `src/web/api.ts` describes its messages, and `src/web/rex.ts` names the API revision. `src/web/rex/handshake.ts` and `src/web/stream.ts` know the layout of the data socket's bytes.
 - **The agreements between the three programs.** These are the greeting line, the fields in the page's address, and the routes of the page server. `src/shared/page-protocol.ts` defines them. The programs ship together, so one change can update every side.
 - **The remembered sessions.** The page server writes one `.session` file for each folder. The file's name is the SHA-256 hash of the folder's path, and its content is the session's ID. These files outlive a release, so a new version must still read the old ones.
 
@@ -70,7 +70,7 @@ Nothing else is a boundary. In particular, `PluginState["rex-pane"]` in `plugin/
 
 ## Folders inside the page
 
-The page is moving to four folders. `rex` has its first file, `input-queue.ts`. The other three don't exist yet.
+The page is moving to four folders. `rex` has its first two files, `handshake.ts` and `input-queue.ts`. The other three folders don't exist yet.
 
 | Folder | Holds | Must not import |
 | --- | --- | --- |
@@ -124,7 +124,6 @@ Remove an entry when you fix it.
 - A call to `activeWindow` in `src/web/app.ts` can change the current tab, the focus order, and the zoom.
 - The names of the fields in a `/session` request have separate copies in `src/web/memory.ts` and `src/server/server.ts`. The ID of the `appearance` element has copies in `src/web/index.html`, `src/web/look.ts`, and `src/server/server.ts`.
 - `src/web/stream.ts` drops a malformed message and reports nothing.
-- `src/web/rex.ts` throws from its socket listener when a message isn't JSON. `src/web/feed.ts` does the same when a welcome is too short.
 - In `src/server/appearance.ts`, one theme that can't be read discards all of them.
 - `src/server/server.test.ts` starts the real page server, which reads the Rex settings of whoever runs the test.
 - No lint rule checks the imports between the page's folders. Add one when `core` exists.

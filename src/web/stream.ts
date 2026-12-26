@@ -1,6 +1,4 @@
-import { z } from "zod";
-
-import { streamMessage } from "./api.ts";
+import { jsonText, streamMessage } from "./api.ts";
 import type { StreamMessage } from "./api.ts";
 
 const ESC = 0x1b;
@@ -93,18 +91,6 @@ const append = (state: Collecting, chunk: Uint8Array) => {
   state.buffer.set(chunk, state.length);
   state.length = length;
 };
-
-const jsonText = z.string().transform((text, context) => {
-  try {
-    const value: unknown = JSON.parse(text);
-
-    return value;
-  } catch {
-    context.addIssue("not JSON");
-
-    return z.NEVER;
-  }
-});
 
 const framedMessage = jsonText.pipe(streamMessage);
 

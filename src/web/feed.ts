@@ -1,5 +1,6 @@
 import type { StreamMessage, ThemeMessage } from "./api.ts";
 import { RexError } from "./rex.ts";
+import { readWelcome, resumeHello, ticketHello } from "./rex/handshake.ts";
 import { createStreamParser } from "./stream.ts";
 
 const FLOOD_BYTES = 8 * 1024 * 1024;
@@ -7,13 +8,6 @@ const SCREEN_ATTEMPTS = 5;
 const HISTORY_ATTEMPTS = 8;
 const READ_PAUSE_MS = 50;
 const LATE_OUTPUT_MS = 20;
-
-const HELLO_TICKET = 0x01;
-const HELLO_RESUME = 0x02;
-const WELCOME = 0x81;
-const TOKEN_END = 17;
-const NONCE_AT = 24;
-const RESUME_LENGTH = 25;
 
 const BLOCK_CLOSED = 4000;
 const ENDED_CODES = new Set([1000, 1013]);
@@ -94,19 +88,6 @@ const sleep = async (ms: number) => {
     resolve(null);
   }, ms);
   await promise;
-};
-
-const resumeHello = (stream: Stream) => {
-  const hello = new Uint8Array(RESUME_LENGTH);
-  hello[0] = HELLO_RESUME;
-  hello.set(stream.token, 1);
-  new DataView(hello.buffer).setBigUint64(
-    TOKEN_END,
-    BigInt(stream.received),
-    true
-  );
-
-  return hello;
 };
 
 const connecting = (attempt: number, resume: Stream | null) => {
@@ -220,7 +201,7 @@ class Feed {
       const ticket = await this.options.ticket();
 
       if (this.state === pending) {
-        this.openChannel(pending, Uint8Array.of(HELLO_TICKET, ...ticket));
+        this.openChannel(pending, ticketHello(ticket));
         void this.preview(pending);
       }
     } catch (error) {
@@ -267,18 +248,17 @@ class Feed {
       return;
     }
 
-    if (bytes[0] !== WELCOME) {
+    const welcome = readWelcome(bytes);
+
+    if (welcome === null) {
       pending.rejected = true;
+      channel.close();
 
       return;
     }
 
-    const token = bytes.slice(1, TOKEN_END);
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
-    const stream =
-      resume ??
-      this.createStream(String(view.getBigUint64(NONCE_AT, true)), token);
+    const { nonce, token } = welcome;
+    const stream = resume ?? this.createStream(nonce, token);
 
     stream.token = token;
     this.enter({ channel, stream, kind: "live" });

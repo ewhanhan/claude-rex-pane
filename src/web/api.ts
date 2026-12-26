@@ -2,6 +2,18 @@ import { z } from "zod";
 
 z.config({ jitless: true });
 
+export const jsonText = z.string().transform((text, context) => {
+  try {
+    const value: unknown = JSON.parse(text);
+
+    return value;
+  } catch {
+    context.addIssue("not JSON");
+
+    return z.NEVER;
+  }
+});
+
 const rectSchema = z.tuple([z.number(), z.number(), z.number(), z.number()]);
 
 export type Rect = z.infer<typeof rectSchema>;
@@ -257,6 +269,15 @@ export const controlMessage = z.discriminatedUnion("type", [
   }),
   z.object({ payload: serverEvent, type: z.literal("event") }),
 ]);
+
+const unreadableResponse = z
+  .object({ id: z.string(), type: z.literal("response") })
+  .transform(({ id }) => ({ id, type: "unreadable" }) as const);
+
+/** One text message from the control socket. */
+export const controlFrame = jsonText.pipe(
+  z.union([controlMessage, unreadableResponse])
+);
 
 export const streamMessage = z.discriminatedUnion("type", [
   z.object({ cols: z.number(), rows: z.number(), type: z.literal("resize") }),

@@ -370,6 +370,26 @@ describe("terminal feed", () => {
     expect(world.channel().sent[0]?.[0]).toBe(1);
   });
 
+  it.each([1, 17, 31])(
+    "starts over after a welcome cut to %i bytes",
+    async (length) => {
+      const world = harness();
+      world.feed.setActive(true);
+      await vi.advanceTimersByTimeAsync(0);
+      world.channel().onOpen();
+      world.channel().onMessage(welcome().slice(0, length));
+
+      expect(world.channel().closed).toBeTruthy();
+
+      world.channel().onClose(1000);
+      world.retries.at(-1)?.();
+      await world.goLive();
+
+      expect(world.feed.status()).toBe("live");
+      expect(world.counts.ticket).toBe(2);
+    }
+  );
+
   it("ends when the block closes", async () => {
     const world = await started();
     world.channel().onClose(4000);
