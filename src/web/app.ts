@@ -34,6 +34,8 @@ type SessionEvent = z.infer<typeof sessionEvent>;
 
 const DEFAULT_LABEL_ID_LENGTH = 8;
 
+const CONNECTION_ERRORS = new Set(["disconnected", "interrupted"]);
+
 const CONNECTION_TEXT: Record<ConnectionStatus, string> = {
   connected: "",
   connecting: "Connecting to Rex…",
@@ -135,7 +137,7 @@ const tabName = (window: RexWindow) => {
 };
 
 const report = (error: Error) => {
-  if (!(error instanceof RexError && error.code === "disconnected")) {
+  if (!(error instanceof RexError && CONNECTION_ERRORS.has(error.code))) {
     showNotice(error.message);
   }
 };
@@ -693,6 +695,12 @@ rex.start({
     ui.connection.textContent = CONNECTION_TEXT[status];
   },
   onWelcome: () => {
-    void act(connect);
+    void act(async () => {
+      await connect();
+
+      for (const pane of panes.values()) {
+        pane.resumeInput();
+      }
+    });
   },
 });

@@ -4,6 +4,7 @@ import type { ChannelHandlers } from "./feed.ts";
 import { PIECE_BYTES, readHistory } from "./history.ts";
 import { retryLater } from "./rex.ts";
 import type { Call } from "./rex.ts";
+import { createInputQueue } from "./rex/input-queue.ts";
 import { createTerminal } from "./terminal.ts";
 import type { Look } from "./terminal.ts";
 import { followTheme, toRexTheme } from "./theme.ts";
@@ -56,39 +57,6 @@ const openDataSocket = (url: string) => (handlers: ChannelHandlers) => {
     send: (bytes: Uint8Array) => {
       socket.send(new Uint8Array(bytes));
     },
-  };
-};
-
-const createWriter = (send: (data: string) => Promise<void>) => {
-  let buffered = "";
-  let sending = false;
-
-  const flush = async () => {
-    const data = buffered;
-    buffered = "";
-
-    if (data === "") {
-      sending = false;
-
-      return;
-    }
-
-    try {
-      await send(data);
-    } catch {
-      buffered = "";
-    }
-
-    await flush();
-  };
-
-  return (data: string) => {
-    buffered += data;
-
-    if (!sending) {
-      sending = true;
-      void flush();
-    }
   };
 };
 
@@ -216,14 +184,14 @@ export const createPane = ({
     await sendSize();
   };
 
-  terminal.onInput(
-    createWriter(async (data) => {
-      await call("com.superlogical.terminal.write", {
-        args: { data },
-        ...address,
-      });
-    })
-  );
+  const input = createInputQueue(async (data) => {
+    await call("com.superlogical.terminal.write", {
+      args: { data },
+      ...address,
+    });
+  });
+
+  terminal.onInput(input.add);
   terminal.onFocus(() => {
     onFocus();
 
@@ -327,6 +295,9 @@ export const createPane = ({
     },
     focus: () => {
       terminal.focus();
+    },
+    resumeInput: () => {
+      input.resume();
     },
     setActive: (active: boolean) => {
       feed.setActive(active);

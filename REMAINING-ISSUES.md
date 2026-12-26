@@ -108,7 +108,7 @@ Expected: a short welcome is rejected or ignored, and the feed retries or surfac
 
 ## 7. A failed terminal write drops the failed chunk and keys typed during the send
 
-Still present. `src/web/pane.ts` `createWriter`, lines 66–80.
+Fixed on 2026-12-26. The code moved to `src/web/rex/input-queue.ts`. Keys that never left the page are kept and sent after the reconnect. A chunk that Rex may already have received is not sent again, because that could type it twice. The rest of this entry describes the old code.
 
 `flush` copies `buffered` and sets `buffered = ""` before `await send`. Keys typed during the await append to `buffered`. The `catch` sets `buffered = ""` again. The failed chunk is not put back, and the keys typed during the await are erased. Type `a`, then `b` before `com.superlogical.terminal.write` settles. If that call rejects, neither byte is sent.
 

@@ -55,6 +55,7 @@ Keep `bench` and `src/server` in separate configs. `bench` loads the types of xt
 - A hidden page never creates a Rex session. Otherwise every folder opened in Claude would get one.
 - The mod opens or closes the pane only for `/rex-pane`. It may reload a tab that is already open, when the page server has a new address.
 - Claude's Browser tools must not touch the Rex tab, because they could type into the user's shell. `src/mod/guard.ts` refuses those calls. The mod also refuses a call when that check fails.
+- The page keeps typed keys and sends them later only if they never left the page. If Rex may have received them, the page drops them, because sending them twice could run a command twice.
 - The page server never passes the token, cookies, or the `Origin` header on to Rex.
 
 ## Boundaries that other code depends on
@@ -69,7 +70,7 @@ Nothing else is a boundary. In particular, `PluginState["rex-pane"]` in `plugin/
 
 ## Folders inside the page
 
-The page is moving to four folders. None of them exists yet.
+The page is moving to four folders. `rex` has its first file, `input-queue.ts`. The other three don't exist yet.
 
 | Folder | Holds | Must not import |
 | --- | --- | --- |
@@ -119,7 +120,7 @@ Remove an entry when you fix it.
 - `src/web/app.ts` holds the state, decides what to show, edits the DOM, and calls Rex.
 - `layout.ts`, `selection.ts`, `session.ts`, `title.ts`, `terminal.ts`, and `app.ts` in `src/web` use Rex's types directly.
 - `src/web/pane.ts` builds a pane's frame, opens its data socket, and calls Rex.
-- `src/web/feed.ts` imports `RexError` from `src/web/rex.ts`, which also opens the control socket.
+- `src/web/feed.ts` and `src/web/rex/input-queue.ts` import `RexError` from `src/web/rex.ts`, which also opens the control socket.
 - A call to `activeWindow` in `src/web/app.ts` can change the current tab, the focus order, and the zoom.
 - The names of the fields in a `/session` request have separate copies in `src/web/memory.ts` and `src/server/server.ts`. The ID of the `appearance` element has copies in `src/web/index.html`, `src/web/look.ts`, and `src/server/server.ts`.
 - `src/web/stream.ts` drops a malformed message and reports nothing.

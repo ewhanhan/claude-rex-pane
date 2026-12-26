@@ -15,6 +15,10 @@ const CLIENT = {
 
 export type ConnectionStatus = "connected" | "connecting" | "reconnecting";
 
+/**
+ * Two codes are the page's own. `disconnected` means that the request never left
+ * the page. `interrupted` means that Rex may have received it.
+ */
 export class RexError extends Error {
   readonly code: string;
 
@@ -120,7 +124,7 @@ export const createRex = (url: string) => {
       welcomed = false;
 
       for (const request of waiting.values()) {
-        request.reject(new RexError("disconnected", "Connection to Rex lost"));
+        request.reject(new RexError("interrupted", "Connection to Rex lost"));
       }
 
       waiting.clear();
