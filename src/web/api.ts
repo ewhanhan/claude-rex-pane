@@ -133,7 +133,7 @@ interface WithArgs<Args> extends InBlock {
 interface Layout {
   readonly block: {
     readonly flavor: string;
-    readonly options: { readonly cwd?: string };
+    readonly options: { readonly cwd: string };
   };
 }
 

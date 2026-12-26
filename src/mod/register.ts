@@ -1,11 +1,13 @@
 import type { EngineInterface, Register } from "claude-code";
 
 import { closeShownPage, reconnectPage, showPage } from "./browser.ts";
+import { BROWSER_TOOLS, reachesRex, REFUSAL } from "./guard.ts";
 import { isRexRunning, startServer } from "./server.ts";
 import type { PageServer } from "./server.ts";
 
 const RECONNECT_TRIES = 5;
 const RETRY_MS = 1000;
+const SHORT_LIFE_MS = 10_000;
 const NOT_RUNNING = "Rex isn't running. Open the Rex app, then try again.";
 
 interface RexPane {
@@ -14,8 +16,14 @@ interface RexPane {
 }
 
 const getServer = async ($: EngineInterface, pane: RexPane) => {
-  pane.server ??= startServer($, () => {
+  const startedAt = await $.clock.now();
+
+  pane.server ??= startServer($, async () => {
     pane.server = null;
+
+    if ((await $.clock.now()) - startedAt > SHORT_LIFE_MS) {
+      await reconnect($, pane);
+    }
   });
 
   try {
@@ -47,7 +55,13 @@ const toggle = async ($: EngineInterface, pane: RexPane) => {
   await Promise.allSettled([pane.reconnecting]);
 
   try {
-    if (await closeShownPage($)) {
+    const [server] = await Promise.allSettled([pane.server]);
+
+    if (
+      server.status === "fulfilled" &&
+      server.value !== null &&
+      (await closeShownPage($, server.value))
+    ) {
       return "Rex is closed here. Its session keeps running in Rex.";
     }
 
@@ -77,6 +91,16 @@ export const register: Register = (on) => {
 
     return await next(e);
   });
+
+  on("tool.call", { tool: BROWSER_TOOLS }, async ($, call, proceed) => {
+    const isOwn = proceed.origin.plugin === "rex-pane";
+
+    return !isOwn && (await reachesRex($, call))
+      ? { deny: REFUSAL }
+      : await proceed(call);
+  }).catch(async (_, call, proceed) =>
+    proceed.called ? await proceed(call) : { deny: REFUSAL }
+  );
 
   on("command.run", { command: "rex-pane" }, async ($) => ({
     text: await toggle($, pane),

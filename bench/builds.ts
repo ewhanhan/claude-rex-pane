@@ -19,8 +19,8 @@ export const startBuild = async (folder: string) => {
 
   return {
     name: path.basename(folder),
-    addressOf: (label: string) =>
-      `${url}&${new URLSearchParams({ label, cwd: process.cwd() }).toString()}`,
+    addressOf: (label: string, cwd: string) =>
+      `${url}&${new URLSearchParams({ cwd, label }).toString()}`,
     stop: () => {
       server.kill();
     },

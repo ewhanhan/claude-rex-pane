@@ -1,20 +1,18 @@
 import type { SessionView } from "./api.ts";
+import type { Memory } from "./memory.ts";
 import type { Call } from "./rex.ts";
 
 const SHELL_FLAVOR = "com.superlogical.terminal.shell";
-const KEY_CHARACTERS = 32;
 
-export const shellLayout = (cwd: string | undefined) => ({
-  block: {
-    flavor: SHELL_FLAVOR,
-    options: cwd === undefined ? {} : { cwd },
-  },
+export const shellLayout = (cwd: string) => ({
+  block: { flavor: SHELL_FLAVOR, options: { cwd } },
 });
 
 interface Target {
   readonly call: Call;
-  readonly cwd: string | undefined;
+  readonly cwd: string;
   readonly label: string;
+  readonly memory: Memory;
   readonly untilSeen: () => Promise<void>;
 }
 
@@ -22,44 +20,53 @@ export const createSessionFinder = ({
   call,
   cwd,
   label,
+  memory,
   untilSeen,
 }: Target) => {
   let finding: Promise<string> | null = null;
 
-  const existing = async () => {
-    const { sessions } = await call("session.list", {});
+  const look = async () => {
+    const [{ id, key }, { sessions }] = await Promise.all([
+      memory.recall(),
+      call("session.list", {}),
+    ]);
 
-    return sessions?.find((session) => session.label === label)?.session_id;
+    const running = sessions?.map((each) => each.session_id) ?? [];
+
+    return { key, running, own: running.find((each) => each === id) };
   };
 
   const create = async (key?: string) => {
     const made = await call("session.create", {
       initial_windows: [{ layout: shellLayout(cwd) }],
       label,
-      ...(key !== undefined && { idempotency_key: key }),
+      ...(key !== undefined && { idempotency_key: `rex-pane:${key}` }),
     });
 
     return made.session_id;
   };
 
   const findOrCreate = async () => {
-    const found = await existing();
+    const before = await look();
 
-    if (found !== undefined) {
-      return found;
+    if (before.own !== undefined) {
+      return before.own;
     }
 
     await untilSeen();
 
-    const appeared = await existing();
+    const seen = await look();
 
-    if (appeared !== undefined) {
-      return appeared;
+    if (seen.own !== undefined) {
+      return seen.own;
     }
 
-    await create(`rex-pane:${label.slice(0, KEY_CHARACTERS)}`);
+    const first = await create(seen.key);
+    const { running } = await look();
+    const id = running.includes(first) ? first : await create();
+    await memory.remember(id);
 
-    return (await existing()) ?? (await create());
+    return id;
   };
 
   const release = async (pending: Promise<string>) => {

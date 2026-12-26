@@ -21,6 +21,7 @@ interface World {
   readonly hasServer: boolean;
   isServerUp: boolean;
   readyAt: number;
+  serverCommand: string;
   serverStarts: number;
   shown: string;
   readonly tabs: Tab[];
@@ -45,6 +46,7 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
     hasServer: true,
     isServerUp: false,
     readyAt: 0,
+    serverCommand: "",
     serverStarts: 0,
     shown: "none",
     tabs: [],
@@ -85,7 +87,9 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
   on("session.start", (_$, event) => ({ cwd: event.cwd }));
   on("session.cwd", () => ({ value: "/Users/me/dev/app" }));
   on("ui.log", () => nothing());
-  on("process.hookEnv", () => ({ value: { CLAUDE_PLUGIN_ROOT: "/mod" } }));
+  on("process.hookEnv", () => ({
+    value: { CLAUDE_PLUGIN_DATA: "/data", CLAUDE_PLUGIN_ROOT: "/mod" },
+  }));
   on("process.run", (_$, event) => ({
     value: {
       exitCode: 0,
@@ -100,15 +104,16 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
       ? { value: { headers: {}, ok: false, status: 404, text: "" } }
       : { deny: "no socket" }
   );
-  on("process.open", () => {
+  on("process.open", (_$, event) => {
     world.serverStarts += 1;
+    world.serverCommand = event.argv.join(" ");
 
     return { value: { pid: world.serverStarts } };
   });
   on("process.read", async () => {
     if (world.hasServer && !world.isServerUp) {
       world.isServerUp = true;
-      const origin = `http://localhost:${FIRST_PORT + world.serverStarts}`;
+      const origin = `http://rex.localhost:${FIRST_PORT + world.serverStarts}`;
 
       return {
         value: { stream: "stdout", text: `{"url":"${origin}/#token=abc"}\n` },
@@ -193,6 +198,14 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
     return answer("selected");
   });
 
+  for (const name of ["computer", "browser_batch", "javascript_tool"]) {
+    on("tool.call", { tool: `mcp__Claude_Browser__${name}` }, () => {
+      world.calls.push(name);
+
+      return answer("done");
+    });
+  }
+
   const stopServer = async () => {
     world.isServerUp = false;
     await pass(SECOND);
@@ -221,8 +234,8 @@ const run = async ($: Engine) => {
 };
 
 const site = { origin: "https://example.com", tabId: "site" };
-const firstOrigin = `http://localhost:${FIRST_PORT + 1}`;
-const secondOrigin = `http://localhost:${FIRST_PORT + 2}`;
+const firstOrigin = `http://rex.localhost:${FIRST_PORT + 1}`;
+const secondOrigin = `http://rex.localhost:${FIRST_PORT + 2}`;
 
 describe("until Rex is asked for", () => {
   test("nothing opens and nothing runs", async ($, on) => {
@@ -352,5 +365,124 @@ describe("a Rex tab whose page server is gone", () => {
     await pass(20 * SECOND);
 
     expect(world.tabs.map(({ origin }) => origin)).toEqual([secondOrigin]);
+  });
+});
+
+describe("a page server that stops", () => {
+  test("is replaced, and the pane goes on where it was", async ($, on) => {
+    const { pass, stopServer, world } = createWorld(on);
+    await boot($);
+    const opened = run($);
+    await pass(60 * SECOND);
+    await opened;
+    world.shown = "diff";
+    world.calls.length = 0;
+    await stopServer();
+    await pass(5 * SECOND);
+
+    expect(world.calls).toEqual(["load page"]);
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([secondOrigin]);
+    expect(world.shown).toBe("diff");
+  });
+
+  test("is left alone when it stops right away, until /rex-pane", async ($, on) => {
+    const { pass, stopServer, world } = createWorld(on);
+    await boot($);
+    const opened = run($);
+    await pass(SECOND);
+    await opened;
+    await stopServer();
+    await pass(60 * SECOND);
+
+    expect(world.serverStarts).toBe(1);
+
+    const again = run($);
+    await pass(SECOND);
+
+    expect(await again).toBe("Rex is open.");
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([secondOrigin]);
+  });
+
+  test("keeps its sessions in the mod's own folder", async ($, on) => {
+    const { pass, world } = createWorld(on);
+    await boot($);
+    const opened = run($);
+    await pass(SECOND);
+    await opened;
+
+    expect(world.serverCommand).toBe("node /mod/server.js /mod/page /data");
+  });
+});
+
+const typing = { action: "type", text: "rm -rf ." };
+
+const openBesideSite = async ($: Engine, on: On) => {
+  const made = createWorld(on, { tabs: [{ ...site }] });
+  await boot($);
+  const opened = run($);
+  await made.pass(SECOND);
+  await opened;
+  made.world.calls.length = 0;
+
+  return made.world;
+};
+
+describe("Claude's Browser tools", () => {
+  test("cannot act on Rex, named or in front", async ($, on) => {
+    const world = await openBesideSite($, on);
+    const rex = world.tabs.at(-1)?.tabId ?? "";
+    const computer = "mcp__Claude_Browser__computer";
+    const front = await $.tool.call({ tool: computer, ...typing });
+
+    const named = await $.tool.call({
+      tabId: rex,
+      tool: "mcp__Claude_Browser__javascript_tool",
+    });
+
+    const batched = await $.tool.call({
+      actions: [
+        { input: { tabId: "site", ...typing }, name: "computer" },
+        { input: typing, name: computer },
+      ],
+      tool: "mcp__Claude_Browser__browser_batch",
+    });
+
+    expect(front.deny).toContain("Rex");
+    expect(named.deny).toContain("Rex");
+    expect(batched.deny).toContain("Rex");
+    expect(world.calls).toEqual([]);
+  });
+
+  test("still work on their own tabs", async ($, on) => {
+    const world = await openBesideSite($, on);
+    const input = { tabId: "site", ...typing };
+    await $.tool.call({ tool: "mcp__Claude_Browser__computer", ...input });
+    await $.tool.call({
+      actions: [{ input, name: "computer" }],
+      tool: "mcp__Claude_Browser__browser_batch",
+    });
+
+    expect(world.calls).toEqual(["computer", "browser_batch"]);
+  });
+
+  test("need no tab name while Rex is closed", async ($, on) => {
+    const { world } = createWorld(on, { tabs: [{ ...site }] });
+    await boot($);
+    await $.tool.call({ tool: "mcp__Claude_Browser__computer", ...typing });
+
+    expect(world.calls).toEqual(["computer"]);
+  });
+
+  test("are refused when the open tabs cannot be read", async ($, on) => {
+    const { world } = createWorld(on, { readyAt: SECOND, tabs: [{ ...site }] });
+    await boot($);
+
+    const { deny } = await $.tool.call({
+      tool: "mcp__Claude_Browser__computer",
+      ...typing,
+    });
+
+    expect(deny).toContain("Rex");
+    expect(world.calls).toEqual([]);
   });
 });

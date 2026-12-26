@@ -1,5 +1,6 @@
 import type { EngineInterface } from "claude-code";
 
+import { REX_HOST } from "../shared/host.ts";
 import { isTabShown, readBrowserTabs } from "./panes.ts";
 import type { PageServer } from "./server.ts";
 
@@ -46,6 +47,16 @@ const inFront = async ($: EngineInterface, steps: readonly AppCall[]) => {
   ]);
 };
 
+export const listTabs = async ($: EngineInterface) => {
+  const text = await callApp($, { tool: "mcp__Claude_Browser__tabs_context" });
+
+  return readBrowserTabs(text).map(({ origin, tabId }) => ({
+    isRex: origin?.startsWith(`http://${REX_HOST}:`) ?? false,
+    origin,
+    tabId,
+  }));
+};
+
 const findPage = async ($: EngineInterface) => {
   const { value: previous } = await $.state.get(pageRef);
 
@@ -53,11 +64,8 @@ const findPage = async ($: EngineInterface) => {
     return null;
   }
 
-  const tabs = await callApp($, { tool: "mcp__Claude_Browser__tabs_context" });
-
-  const tab = readBrowserTabs(tabs).find(
-    ({ origin }) => origin === previous.origin
-  );
+  const tabs = await listTabs($);
+  const tab = tabs.find(({ origin }) => origin === previous.origin);
 
   return tab === undefined ? null : { ...previous, tabId: tab.tabId };
 };
@@ -90,10 +98,10 @@ export const showPage = async ($: EngineInterface, page: PageServer) => {
   await $.state.set(pageRef, { cwd, origin: page.origin });
 };
 
-export const closeShownPage = async ($: EngineInterface) => {
+export const closeShownPage = async ($: EngineInterface, page: PageServer) => {
   const open = await findPage($);
 
-  if (open === null) {
+  if (open === null || open.origin !== page.origin) {
     return false;
   }
 

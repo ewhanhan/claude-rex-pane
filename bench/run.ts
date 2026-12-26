@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -75,8 +75,10 @@ const drawnAt = async (page: Page) => {
 };
 
 const open = async (page: Page, build: Build, session: string) => {
+  const cwd = path.join(folder, session);
+  await mkdir(cwd, { recursive: true });
   await page.goto("about:blank");
-  await page.goto(build.addressOf(session), { waitUntil: "commit" });
+  await page.goto(build.addressOf(session, cwd), { waitUntil: "commit" });
 
   return await drawnAt(page);
 };

@@ -13,6 +13,7 @@ import { find, nextEvent } from "./dom.ts";
 import { placePanes } from "./layout.ts";
 import type { Placement } from "./layout.ts";
 import { loadAppearance, themeFor } from "./look.ts";
+import { createMemory } from "./memory.ts";
 import { createPane } from "./pane.ts";
 import type { Pane, PaneAction } from "./pane.ts";
 import { createRex, RexError } from "./rex.ts";
@@ -69,7 +70,7 @@ const required = (name: string) => {
 
 const token = required("token");
 const label = required("label");
-const cwd = fragment.get("cwd") ?? undefined;
+const cwd = required("cwd");
 
 const socketUrl = (path: string) =>
   `ws://${location.host}${path}?token=${encodeURIComponent(token)}`;
@@ -160,7 +161,23 @@ const untilSeen = async (): Promise<void> => {
   }
 };
 
-const findSession = createSessionFinder({ call, cwd, label, untilSeen });
+const memory = createMemory(cwd, token);
+
+const findSession = createSessionFinder({
+  call,
+  cwd,
+  label,
+  untilSeen,
+  memory: {
+    ...memory,
+    remember: async (id) => {
+      await act(async () => {
+        await memory.remember(id);
+      });
+    },
+  },
+});
+
 let isOpening = true;
 
 const inSession = <Result>(run: (sessionId: string) => Promise<Result>) => {

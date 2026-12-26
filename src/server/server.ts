@@ -3,16 +3,15 @@ import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { connect } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 
-import { z } from "zod";
-
+import { REX_HOST } from "../shared/host.ts";
 import { readAppearance } from "./appearance.ts";
+import { listenOnLoopback } from "./loopback.ts";
+import { createSessions } from "./sessions.ts";
 
-const HOSTNAME = "rex.localhost";
-const LOOPBACK = "127.0.0.1";
 const UPSTREAM_PATHS = new Set(["/api/control", "/api/data"]);
 
 const DROPPED_HEADERS = new Set([
@@ -37,6 +36,10 @@ const rexSocket =
 
 const pageFolder =
   process.argv[2] ?? path.join(import.meta.dirname, "../../plugin/page");
+
+const sessions = createSessions(
+  process.argv[3] ?? path.join(tmpdir(), "rex-pane")
+);
 
 const token = randomBytes(32).toString("base64url");
 
@@ -92,17 +95,21 @@ const refuse = (client: Duplex) => {
   client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
 };
 
-const boundAddress = z.object({ port: z.number() });
+const readUrl = ({ url }: IncomingMessage) => {
+  const full = `http://${REX_HOST}${url ?? "/"}`;
+
+  return URL.canParse(full) ? new URL(full) : null;
+};
+
+const hostOf = ({ socket }: IncomingMessage) =>
+  `${REX_HOST}:${socket.localPort}`;
+
 const page = await loadPage();
-const server = createServer();
 
 const readAppearanceText = async () =>
   JSON.stringify(await readAppearance()).replaceAll("<", String.raw`\u003c`);
 
 let appearance = readAppearanceText();
-
-const ownHost = () =>
-  `${HOSTNAME}:${boundAddress.parse(server.address()).port}`;
 
 const sendAppearance = async (response: ServerResponse) => {
   appearance = readAppearanceText();
@@ -125,6 +132,7 @@ const withAppearance = async (html: Buffer) => {
 
 const sendFile = async (
   { body, type }: { readonly body: Buffer; readonly type: string },
+  host: string,
   response: ServerResponse
 ) => {
   const content = type.startsWith("text/html")
@@ -134,69 +142,106 @@ const sendFile = async (
   response
     .writeHead(200, {
       "Cache-Control": "no-store",
-      "Content-Security-Policy": `default-src 'self'; connect-src 'self' ws://${ownHost()}; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'`,
+      "Content-Security-Policy": `default-src 'self'; connect-src 'self' ws://${host}; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'`,
       "Content-Type": type,
       "X-Content-Type-Options": "nosniff",
     })
     .end(content);
 };
 
-server.on("request", (request: IncomingMessage, response: ServerResponse) => {
-  const { pathname } = new URL(request.url ?? "/", "http://localhost");
+const answerSession = async (
+  method: string | undefined,
+  values: URLSearchParams,
+  response: ServerResponse
+) => {
+  const cwd = values.get("cwd") ?? "";
+  const id = values.get("id") ?? "";
 
-  if (request.method === "GET" && pathname === "/appearance.json") {
-    void sendAppearance(response);
+  if (!isTokenValid(values.get("token"))) {
+    response.writeHead(403).end();
+  } else if (method === "GET" && cwd !== "") {
+    const body = JSON.stringify(await sessions.recall(cwd));
 
-    return;
+    response
+      .writeHead(200, {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/json",
+      })
+      .end(body);
+  } else if (method === "PUT" && cwd !== "" && id !== "") {
+    await sessions.remember(cwd, id);
+    response.writeHead(204).end();
+  } else {
+    response.writeHead(400).end();
   }
+};
 
-  const file = request.method === "GET" ? page.get(pathname) : undefined;
+const route = async (request: IncomingMessage, response: ServerResponse) => {
+  const { method } = request;
+  const url = readUrl(request);
+  const file = method === "GET" ? page.get(url?.pathname ?? "") : undefined;
 
-  if (file === undefined) {
+  if (url?.pathname === "/session") {
+    await answerSession(method, url.searchParams, response);
+  } else if (method === "GET" && url?.pathname === "/appearance.json") {
+    await sendAppearance(response);
+  } else if (file === undefined) {
     response.writeHead(404).end("Not found");
+  } else {
+    await sendFile(file, hostOf(request), response);
+  }
+};
+
+const answer = async (request: IncomingMessage, response: ServerResponse) => {
+  try {
+    await route(request, response);
+  } catch (error) {
+    console.error(error);
+    response.writeHead(500).end();
+  }
+};
+
+const joinRex = (request: IncomingMessage, client: Duplex, head: Buffer) => {
+  client.on("error", () => {
+    client.destroy();
+  });
+
+  const url = readUrl(request);
+
+  if (
+    url === null ||
+    !UPSTREAM_PATHS.has(url.pathname) ||
+    request.headers.origin !== `http://${hostOf(request)}` ||
+    !isTokenValid(url.searchParams.get("token"))
+  ) {
+    refuse(client);
 
     return;
   }
 
-  void sendFile(file, response);
-});
+  const upstream = connect(rexSocket, () => {
+    upstream.write(replayHandshake(request, url.pathname));
+    upstream.write(head);
+    client.pipe(upstream).pipe(client);
+  });
 
-server.on(
-  "upgrade",
-  (request: IncomingMessage, client: Duplex, head: Buffer) => {
-    const url = new URL(request.url ?? "/", "http://localhost");
+  upstream.on("error", () => {
+    client.destroy();
+  });
+  client.on("close", () => {
+    upstream.destroy();
+  });
+};
 
-    const isOwnPage = request.headers.origin === `http://${ownHost()}`;
-
-    if (
-      !(isOwnPage && UPSTREAM_PATHS.has(url.pathname)) ||
-      !isTokenValid(url.searchParams.get("token"))
-    ) {
-      refuse(client);
-
-      return;
-    }
-
-    const upstream = connect(rexSocket, () => {
-      upstream.write(replayHandshake(request, url.pathname));
-      upstream.write(head);
-      client.pipe(upstream).pipe(client);
-    });
-
-    upstream.on("error", () => {
-      client.destroy();
-    });
-    client.on("error", () => {
-      upstream.destroy();
-    });
-  }
+const port = await listenOnLoopback(() =>
+  createServer((request, response) => {
+    void answer(request, response);
+  }).on("upgrade", joinRex)
 );
 
-server.listen(0, LOOPBACK, () => {
-  const url = `http://${ownHost()}/#token=${token}`;
+const url = `http://${REX_HOST}:${port}/#token=${token}`;
 
-  process.stdout.write(`${JSON.stringify({ url })}\n`);
-});
+process.stdout.write(`${JSON.stringify({ url })}\n`);
 
 process.stdin.on("end", () => {
   process.exit();

@@ -5,6 +5,12 @@ const NODE_MAJOR = 22;
 const REX_SOCKET = "Library/Application Support/rex/server.sock";
 
 const greeting = z.object({ url: z.string() });
+
+const folders = z.object({
+  CLAUDE_PLUGIN_DATA: z.string(),
+  CLAUDE_PLUGIN_ROOT: z.string(),
+});
+
 const nodeVersion = z.string().check(z.regex(/^v\d+\./u));
 
 export interface PageServer {
@@ -53,16 +59,20 @@ const findNode = async ($: EngineInterface) => {
   throw new Error(`Node ${NODE_MAJOR} or newer was not found.`);
 };
 
-export const startServer = async ($: EngineInterface, onExit: () => void) => {
+export const startServer = async (
+  $: EngineInterface,
+  onExit: () => Promise<void>
+) => {
   const [environment, node] = await Promise.all([
     $.process.hookEnv(),
     findNode($),
   ]);
 
-  const root = environment["CLAUDE_PLUGIN_ROOT"] ?? "";
+  const { CLAUDE_PLUGIN_DATA: data, CLAUDE_PLUGIN_ROOT: root } =
+    folders.parse(environment);
 
   const { token } = await $.process.open({
-    argv: [node, `${root}/server.js`, `${root}/page`],
+    argv: [node, `${root}/server.js`, `${root}/page`, data],
   });
 
   const first = await $.process.read({ token });
@@ -85,7 +95,12 @@ export const startServer = async ($: EngineInterface, onExit: () => void) => {
     }
   };
 
-  void waitForExit().finally(onExit);
+  const reportExitUnlessUnloaded = async () => {
+    await Promise.allSettled([waitForExit()]);
+    await Promise.allSettled([onExit()]);
+  };
+
+  void reportExitUnlessUnloaded();
 
   return { origin: new URL(url).origin, url } satisfies PageServer;
 };

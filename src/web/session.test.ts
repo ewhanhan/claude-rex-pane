@@ -5,13 +5,43 @@ import type { RexMethod, RexParams } from "./api.ts";
 import type { Call } from "./rex.ts";
 import { createSessionFinder, newerView } from "./session.ts";
 
-interface Listed {
-  label: string;
-  session_id: string;
+const KEY = "folder-key";
+
+interface World {
+  readonly answered?: Readonly<Record<string, string>>;
+  readonly remembered?: string;
+  readonly sessions?: Readonly<Record<string, string>>;
 }
 
-const fakeRex = (sessions: Listed[]) => {
+const atOnce = async () => {
+  await Promise.resolve();
+};
+
+const createWorld = ({
+  answered = {},
+  remembered,
+  sessions = {},
+}: World = {}) => {
+  const running = new Map(Object.entries(sessions));
   const created: string[] = [];
+  const memory = { id: remembered ?? null };
+
+  const create = (request: string) => {
+    created.push(request);
+
+    const repeated = Object.entries(answered).find(([key]) =>
+      request.includes(key)
+    );
+
+    if (repeated !== undefined) {
+      return repeated[1];
+    }
+
+    const id = `new-${created.length}`;
+    running.set(id, "pane");
+
+    return id;
+  };
 
   const call: Call = async <Method extends RexMethod>(
     method: Method,
@@ -19,77 +49,91 @@ const fakeRex = (sessions: Listed[]) => {
   ) => {
     await Promise.resolve();
 
-    if (method === "session.list") {
-      return resultSchemas[method].parse({ sessions });
-    }
-
-    created.push(JSON.stringify(payload));
-    const made = `new-${created.length}`;
-    sessions.push({ label: "pane", session_id: made });
-
-    return resultSchemas[method].parse({ session_id: made });
+    return resultSchemas[method].parse(
+      method === "session.list"
+        ? {
+            sessions: [...running].map(([id, label]) => ({
+              label,
+              session_id: id,
+            })),
+          }
+        : { session_id: create(JSON.stringify(payload)) }
+    );
   };
 
-  return { call, created };
-};
+  const finder = (untilSeen: () => Promise<void> = atOnce) =>
+    createSessionFinder({
+      call,
+      untilSeen,
+      cwd: "/work",
+      label: "pane",
+      memory: {
+        recall: async () => await Promise.resolve({ id: memory.id, key: KEY }),
+        remember: async (id) => {
+          await Promise.resolve();
+          memory.id = id;
+        },
+      },
+    });
 
-const seen = async () => {
-  await Promise.resolve();
+  return { created, finder, memory, running };
 };
 
 describe(createSessionFinder, () => {
-  it("reuses the session that has the label", async () => {
-    const rex = fakeRex([{ label: "pane", session_id: "old" }]);
-
-    const find = createSessionFinder({
-      call: rex.call,
-      cwd: "/tmp",
-      label: "pane",
-      untilSeen: seen,
+  it("returns to the folder's session, whatever it is called now", async () => {
+    const world = createWorld({
+      remembered: "mine",
+      sessions: { mine: "renamed" },
     });
 
-    await expect(find()).resolves.toBe("old");
-    expect(rex.created).toStrictEqual([]);
+    await expect(world.finder()()).resolves.toBe("mine");
+    expect(world.created).toStrictEqual([]);
+  });
+
+  it("leaves another folder's session of the same name alone", async () => {
+    const world = createWorld({ sessions: { other: "pane" } });
+
+    await expect(world.finder()()).resolves.toBe("new-1");
+    expect(world.memory.id).toBe("new-1");
   });
 
   it("creates one session, in the folder, when asked twice at once", async () => {
-    const rex = fakeRex([]);
-
-    const find = createSessionFinder({
-      call: rex.call,
-      cwd: "/work",
-      label: "pane",
-      untilSeen: seen,
-    });
+    const world = createWorld();
+    const find = world.finder();
 
     await expect(Promise.all([find(), find()])).resolves.toStrictEqual([
       "new-1",
       "new-1",
     ]);
     await expect(find()).resolves.toBe("new-1");
-    expect(rex.created).toHaveLength(1);
-    expect(rex.created[0]).toContain('"cwd":"/work"');
+    expect(world.created).toHaveLength(1);
+    expect(world.created[0]).toContain('"cwd":"/work"');
+    expect(world.created[0]).toContain(KEY);
+  });
+
+  it("starts a new session once the folder's own has ended", async () => {
+    const world = createWorld({
+      answered: { [KEY]: "ended" },
+      remembered: "ended",
+    });
+
+    await expect(world.finder()()).resolves.toBe("new-2");
+    expect(world.memory.id).toBe("new-2");
   });
 
   it("creates no session until the pane is seen", async () => {
-    const rex = fakeRex([]);
+    const world = createWorld();
     const eye = Promise.withResolvers<undefined>();
     const asked = Promise.withResolvers<undefined>();
 
-    const find = createSessionFinder({
-      call: rex.call,
-      cwd: "/work",
-      label: "pane",
-      untilSeen: async () => {
-        asked.resolve(undefined);
-        await eye.promise;
-      },
-    });
+    const found = world.finder(async () => {
+      asked.resolve(undefined);
+      await eye.promise;
+    })();
 
-    const found = find();
     await asked.promise;
 
-    expect(rex.created).toStrictEqual([]);
+    expect(world.created).toStrictEqual([]);
 
     eye.resolve(undefined);
 
@@ -97,21 +141,16 @@ describe(createSessionFinder, () => {
   });
 
   it("uses a session that appeared before the pane was seen", async () => {
-    const sessions: Listed[] = [];
-    const rex = fakeRex(sessions);
+    const world = createWorld();
 
-    const find = createSessionFinder({
-      call: rex.call,
-      cwd: "/work",
-      label: "pane",
-      untilSeen: async () => {
-        await Promise.resolve();
-        sessions.push({ label: "pane", session_id: "other" });
-      },
+    const find = world.finder(async () => {
+      await Promise.resolve();
+      world.running.set("theirs", "pane");
+      world.memory.id = "theirs";
     });
 
-    await expect(find()).resolves.toBe("other");
-    expect(rex.created).toStrictEqual([]);
+    await expect(find()).resolves.toBe("theirs");
+    expect(world.created).toStrictEqual([]);
   });
 });
 
