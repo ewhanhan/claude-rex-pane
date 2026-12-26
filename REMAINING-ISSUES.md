@@ -40,7 +40,7 @@ For each issue below: read the cited function, reproduce the stated input or seq
 
 ## 1. History can start mid-character and then skip blob bytes
 
-Still present. `src/web/history.ts` `readHistory`, `byteLength`, `readFrom`.
+Fixed on 2026-12-26. Rex ends each piece at a whole character, so only the first read of the tail can start inside one. `readTail` in `src/web/history.ts` counts the U+FFFD characters at the start of that read, moves forward by that many bytes, and reads again. Checked with real Rex. The rest of this entry describes the old code.
 
 Root cause: the tail is a byte window (`total - 2MiB`, `HISTORY_BYTES`), but each piece is decoded to a string and the next offset is `byteLength(data)`, the UTF-8 length of that string. An orphan continuation becomes U+FFFD, which encodes to 3 bytes, so the next read skips two real blob bytes.
 
@@ -50,7 +50,7 @@ Expected: the next offset advances by the number of blob bytes consumed, not by 
 
 ## 2. A missing cursor-home or CRLF is sliced from indexOf's -1
 
-Still present. `src/web/history.ts` lines 20–24, used at line 49.
+Fixed on 2026-12-26. Without the marker, both functions in `src/web/history.ts` keep all of their text. Rex sent the cursor-home in every state that was checked, so only the missing CRLF is likely to happen. The rest of this entry describes the old code.
 
 `stateBeforeText` does `content.slice(0, content.indexOf("\u001B[H") + 3)`. `fromNextLine` does `text.slice(text.indexOf("\r\n") + 2)`. A missing marker makes `indexOf` return `-1`.
 
@@ -60,7 +60,7 @@ Expected: a missing cursor-home keeps the whole saved state prefix the caller ne
 
 ## 3. A missing total reads the whole blob
 
-Still present. `src/web/history.ts` line 27 (`total = 0`) and lines 44–48.
+Left as it is on 2026-12-26. Rex sent `total` every time it sent `id`, in every state that was checked. Without `total`, the page would read more than it needs, but the text would be right.
 
 `start = total - HISTORY_BYTES`. When `total` is 0, `start` is negative, `start <= loaded` is true, and `readFrom(loaded)` continues until `eof` or an empty piece. The 2MiB cap never applies.
 
