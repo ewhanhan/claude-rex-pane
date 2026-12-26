@@ -31,9 +31,9 @@ describe("control messages", () => {
     '{"type":"response","id":"1","error":{"code":"nope"}}',
     '{"type":"response","id":"1","error":"nope"}',
   ])("still names the request when the answer is %s", (text) => {
-    expect(controlFrame.parse(text)).toStrictEqual({
+    expect(controlFrame.parse(text)).toMatchObject({
+      error: { code: "unreadable" },
       id: "1",
-      type: "unreadable",
     });
   });
 

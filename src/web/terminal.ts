@@ -14,19 +14,18 @@ import { cssColor, toRexTheme } from "./theme.ts";
 
 const INPUT_WINDOW_MS = 100;
 
-const INPUT_EVENTS = [
+const KEY_EVENTS = [
   "beforeinput",
   "compositionend",
-  "focusin",
-  "focusout",
   "input",
   "keydown",
   "keypress",
-  "mousedown",
-  "mouseup",
   "paste",
-  "wheel",
 ];
+
+const POINTER_EVENTS = ["mousedown", "mouseup", "wheel"];
+
+const FOCUS_EVENTS = ["focusin", "focusout"];
 
 const ANSI = [
   "black",
@@ -93,6 +92,11 @@ const startingTheme = (theme: Theme | null) => {
   } satisfies ITheme;
 };
 
+interface InputListeners {
+  readonly onKeys: (data: string) => void;
+  readonly onPointer: (data: string) => void;
+}
+
 export interface Look {
   readonly appearance: Appearance;
   readonly theme: Theme | null;
@@ -135,12 +139,31 @@ export const createTerminal = (
   xterm.unicode.activeVersion = "11";
 
   let lastInput = Number.NEGATIVE_INFINITY;
+  let isPointer = false;
 
   const markInput = () => {
     lastInput = performance.now();
   };
 
-  for (const type of INPUT_EVENTS) {
+  const markKeys = () => {
+    isPointer = false;
+    markInput();
+  };
+
+  const markPointer = () => {
+    isPointer = true;
+    markInput();
+  };
+
+  for (const type of KEY_EVENTS) {
+    container.addEventListener(type, markKeys, true);
+  }
+
+  for (const type of POINTER_EVENTS) {
+    container.addEventListener(type, markPointer, true);
+  }
+
+  for (const type of FOCUS_EVENTS) {
     container.addEventListener(type, markInput, true);
   }
 
@@ -148,7 +171,7 @@ export const createTerminal = (
     "mousemove",
     (event) => {
       if (event.buttons) {
-        markInput();
+        markPointer();
       }
     },
     true
@@ -184,10 +207,16 @@ export const createTerminal = (
     onFocus: (listener: () => void) => {
       container.addEventListener("focusin", listener);
     },
-    onInput: (listener: (data: string) => void) => {
+    onInput: ({ onKeys, onPointer }: InputListeners) => {
       const forward = (data: string) => {
-        if (performance.now() - lastInput < INPUT_WINDOW_MS) {
-          listener(data);
+        if (performance.now() - lastInput >= INPUT_WINDOW_MS) {
+          return;
+        }
+
+        if (isPointer) {
+          onPointer(data);
+        } else {
+          onKeys(data);
         }
       };
 

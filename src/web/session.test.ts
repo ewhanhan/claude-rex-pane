@@ -9,6 +9,7 @@ const KEY = "folder-key";
 
 interface World {
   readonly answered?: Readonly<Record<string, string>>;
+  readonly failures?: Error[];
   readonly remembered?: string;
   readonly sessions?: Readonly<Record<string, string>>;
 }
@@ -19,6 +20,7 @@ const atOnce = async () => {
 
 const createWorld = ({
   answered = {},
+  failures = [],
   remembered,
   sessions = {},
 }: World = {}) => {
@@ -48,6 +50,11 @@ const createWorld = ({
     payload: RexParams[Method]
   ) => {
     await Promise.resolve();
+    const failure = failures.shift();
+
+    if (failure !== undefined) {
+      throw failure;
+    }
 
     return resultSchemas[method].parse(
       method === "session.list"
@@ -119,6 +126,19 @@ describe(createSessionFinder, () => {
 
     await expect(world.finder()()).resolves.toBe("new-2");
     expect(world.memory.id).toBe("new-2");
+  });
+
+  it("looks again after a lookup that failed", async () => {
+    const { finder } = createWorld({
+      failures: [new Error("busy")],
+      remembered: "own",
+      sessions: { own: "pane" },
+    });
+
+    const find = finder();
+
+    await expect(find()).rejects.toThrow("busy");
+    await expect(find()).resolves.toBe("own");
   });
 
   it("creates no session until the pane is seen", async () => {

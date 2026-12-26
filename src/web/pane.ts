@@ -94,20 +94,24 @@ const createFrame = () => {
 interface PaneOptions {
   readonly blockId: string;
   readonly call: Call;
+  readonly canWrite: () => boolean;
   readonly dataUrl: string;
   readonly look: Look;
   readonly onAction: (action: PaneAction) => void;
   readonly onFocus: () => void;
+  readonly onInputLost: () => void;
   readonly sessionId: string;
 }
 
 export const createPane = ({
   blockId,
   call,
+  canWrite,
   dataUrl,
   look,
   onAction,
   onFocus,
+  onInputLost,
   sessionId,
 }: PaneOptions) => {
   const { body, element, folder, header, program, status, zoom } =
@@ -184,14 +188,6 @@ export const createPane = ({
     await sendSize();
   };
 
-  const input = createInputQueue(async (data) => {
-    await call("com.superlogical.terminal.write", {
-      args: { data },
-      ...address,
-    });
-  });
-
-  terminal.onInput(input.add);
   terminal.onFocus(() => {
     onFocus();
 
@@ -263,6 +259,22 @@ export const createPane = ({
     },
   });
 
+  const input = createInputQueue({
+    canSend: canWrite,
+    onLost: () => {
+      if (feed.status() !== "closed") {
+        onInputLost();
+      }
+    },
+    send: async (data) => {
+      await call("com.superlogical.terminal.write", {
+        args: { data },
+        ...address,
+      });
+    },
+  });
+
+  terminal.onInput({ onKeys: input.add, onPointer: input.addPointer });
   terminal.onPromptRedraw(() => {
     feed.refresh();
   });

@@ -1,39 +1,56 @@
-import { RexError } from "../rex.ts";
+const PAUSE_MS = 1000;
+
+interface InputQueueOptions {
+  readonly canSend: () => boolean;
+  readonly onLost: () => void;
+  readonly send: (data: string) => Promise<void>;
+}
 
 /**
- * Sends what the person types, in order and one request at a time. It keeps
- * keys only if they never left the page. Rex may have received the others, and
- * sending those again could run a command twice.
+ * Sends what the person types, in order and one request at a time. Keys wait
+ * here while they can't be sent. Keys that were handed to `send` are never sent
+ * again, because Rex may have received them and could run a command twice.
+ *
+ * When a request fails, a piece of the line may be missing. The queue then
+ * discards the rest of what the person is typing, until it can send again and
+ * the person has paused. Otherwise a command could run without that piece.
  */
-export const createInputQueue = (send: (data: string) => Promise<void>) => {
+export const createInputQueue = ({
+  canSend,
+  onLost,
+  send,
+}: InputQueueOptions) => {
   let buffered = "";
   let sending = false;
+  let isCutOff = false;
+  let lastLoss = Number.NEGATIVE_INFINITY;
+
+  const isDiscarding = () =>
+    isCutOff || performance.now() - lastLoss < PAUSE_MS;
 
   const flush = async () => {
-    const data = buffered;
-    buffered = "";
-
-    if (data === "") {
+    if (buffered === "" || !canSend()) {
       sending = false;
 
       return;
     }
 
+    const data = buffered;
+    buffered = "";
+
     try {
       await send(data);
-    } catch (error) {
-      if (error instanceof RexError && error.code === "disconnected") {
-        buffered = data + buffered;
-        sending = false;
-
-        return;
-      }
+    } catch {
+      buffered = "";
+      isCutOff = !canSend();
+      lastLoss = performance.now();
+      onLost();
     }
 
     await flush();
   };
 
-  const resume = () => {
+  const start = () => {
     if (!sending) {
       sending = true;
       void flush();
@@ -42,9 +59,24 @@ export const createInputQueue = (send: (data: string) => Promise<void>) => {
 
   return {
     add: (data: string) => {
+      if (isDiscarding()) {
+        lastLoss = performance.now();
+
+        return;
+      }
+
       buffered += data;
-      resume();
+      start();
     },
-    resume,
+    addPointer: (data: string) => {
+      if (canSend() && !isDiscarding()) {
+        buffered += data;
+        start();
+      }
+    },
+    resume: () => {
+      isCutOff = false;
+      start();
+    },
   };
 };

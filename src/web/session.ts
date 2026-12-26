@@ -70,11 +70,8 @@ export const createSessionFinder = ({
   };
 
   const release = async (pending: Promise<string>) => {
-    try {
-      await pending;
-    } finally {
-      finding = null;
-    }
+    await Promise.allSettled([pending]);
+    finding = null;
   };
 
   return async () => {

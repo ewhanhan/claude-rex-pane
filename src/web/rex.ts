@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import { controlFrame, resultSchemas } from "./api.ts";
+import { controlFrame, resultSchemas, UNREADABLE } from "./api.ts";
 import type {
   controlMessage,
   RexMethod,
@@ -21,8 +21,8 @@ const CLIENT = {
 export type ConnectionStatus = "connected" | "connecting" | "reconnecting";
 
 /**
- * Three codes are the page's own. `disconnected` means that the request never
- * left the page. `interrupted` means that Rex may have received it. `unreadable`
+ * Two codes are the page's own. `disconnected` means that the connection was
+ * down or dropped, so Rex may or may not have received the request. `unreadable`
  * means that Rex answered, but the page can't read the answer.
  */
 export class RexError extends Error {
@@ -78,9 +78,42 @@ interface Listeners {
   readonly onWelcome: () => void;
 }
 
-export const createRex = (url: string) => {
+interface SocketHandlers {
+  readonly onClose: () => void;
+  readonly onMessage: (text: string) => void;
+  readonly onOpen: () => void;
+}
+
+interface ControlSocket {
+  readonly isOpen: () => boolean;
+  readonly send: (text: string) => void;
+}
+
+interface RexOptions {
+  readonly connect: (handlers: SocketHandlers) => ControlSocket;
+  readonly retry: (run: () => void, attempt: number) => () => void;
+}
+
+export const openControlSocket =
+  (url: string) => (handlers: SocketHandlers) => {
+    const socket = new WebSocket(url, "rex.control.v1");
+    socket.addEventListener("open", handlers.onOpen);
+    socket.addEventListener("message", (event) => {
+      handlers.onMessage(String(event.data));
+    });
+    socket.addEventListener("close", handlers.onClose);
+
+    return {
+      isOpen: () => socket.readyState === WebSocket.OPEN,
+      send: (text: string) => {
+        socket.send(text);
+      },
+    };
+  };
+
+export const createRex = ({ connect, retry }: RexOptions) => {
   const waiting = new Map<string, Waiting>();
-  let socket: WebSocket | undefined;
+  let socket: ControlSocket | undefined;
   let welcomed = false;
   let reconnectToken: string | undefined;
   let attempt = 0;
@@ -107,54 +140,53 @@ export const createRex = (url: string) => {
       const request = waiting.get(message.id);
       waiting.delete(message.id);
 
-      if (message.type === "response") {
-        request?.resolve(message);
-      } else {
-        request?.reject(
-          new RexError("unreadable", "The answer from Rex could not be read")
-        );
-      }
+      request?.resolve(message);
     }
   };
 
+  const isConnected = () => welcomed && socket?.isOpen() === true;
+
   const open = (listeners: Listeners) => {
-    const next = new WebSocket(url, "rex.control.v1");
+    const next = connect({
+      onClose: () => {
+        welcomed = false;
+
+        for (const request of waiting.values()) {
+          request.reject(
+            new RexError("disconnected", "Connection to Rex lost")
+          );
+        }
+
+        waiting.clear();
+        listeners.onStatus("reconnecting");
+        retry(() => {
+          open(listeners);
+        }, attempt);
+        attempt += 1;
+      },
+      onMessage: (text) => {
+        receive(text, listeners);
+      },
+      onOpen: () => {
+        next.send(
+          JSON.stringify({
+            api_revision: API_REVISION,
+            client: CLIENT,
+            reconnect_token: reconnectToken,
+            type: "hello",
+          })
+        );
+      },
+    });
+
     socket = next;
-
-    next.addEventListener("open", () => {
-      next.send(
-        JSON.stringify({
-          api_revision: API_REVISION,
-          client: CLIENT,
-          reconnect_token: reconnectToken,
-          type: "hello",
-        })
-      );
-    });
-    next.addEventListener("message", (event) => {
-      receive(String(event.data), listeners);
-    });
-    next.addEventListener("close", () => {
-      welcomed = false;
-
-      for (const request of waiting.values()) {
-        request.reject(new RexError("interrupted", "Connection to Rex lost"));
-      }
-
-      waiting.clear();
-      listeners.onStatus("reconnecting");
-      retryLater(() => {
-        open(listeners);
-      }, attempt);
-      attempt += 1;
-    });
   };
 
   const call = async <Method extends RexMethod>(
     method: Method,
     payload: RexParams[Method]
   ) => {
-    if (!welcomed) {
+    if (!isConnected()) {
       throw new RexError("disconnected", "Not connected to Rex");
     }
 
@@ -169,7 +201,18 @@ export const createRex = (url: string) => {
       throw new RexError(response.error.code, response.error.message);
     }
 
-    return resultSchemas[method].parse(response.payload);
+    const result = resultSchemas[method].safeParse(response.payload);
+
+    if (!result.success) {
+      console.warn(
+        `Rex pane: can't read the answer to ${method}.`,
+        result.error
+      );
+
+      throw new RexError(UNREADABLE.code, UNREADABLE.message);
+    }
+
+    return result.data;
   };
 
   const start = (listeners: Listeners) => {
@@ -177,7 +220,7 @@ export const createRex = (url: string) => {
     open(listeners);
   };
 
-  return { call, start };
+  return { call, isConnected, start };
 };
 
 export type Call = ReturnType<typeof createRex>["call"];

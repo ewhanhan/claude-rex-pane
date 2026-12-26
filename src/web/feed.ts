@@ -70,7 +70,6 @@ interface Connecting {
   cancel: (() => void) | null;
   channel: Channel | null;
   readonly kind: "connecting";
-  rejected: boolean;
   readonly resume: Stream | null;
 }
 
@@ -97,7 +96,6 @@ const connecting = (attempt: number, resume: Stream | null) => {
     cancel: null,
     channel: null,
     kind: "connecting",
-    rejected: false,
   };
 
   return state;
@@ -251,8 +249,8 @@ class Feed {
     const welcome = readWelcome(bytes);
 
     if (welcome === null) {
-      pending.rejected = true;
-      channel.close();
+      this.release();
+      this.reconnect(pending.attempt, null);
 
       return;
     }
@@ -283,9 +281,7 @@ class Feed {
 
     const stream = state.kind === "live" ? state.stream : state.resume;
 
-    const refused =
-      ENDED_CODES.has(code) ||
-      (state.kind === "connecting" && (state.rejected || stream === null));
+    const refused = ENDED_CODES.has(code);
 
     if (stream !== null && refused) {
       stream.dead = true;

@@ -18,8 +18,9 @@ import { loadAppearance, themeFor } from "./look.ts";
 import { createMemory } from "./memory.ts";
 import { createPane } from "./pane.ts";
 import type { Pane, PaneAction } from "./pane.ts";
-import { createRex, RexError } from "./rex.ts";
+import { createRex, openControlSocket, retryLater, RexError } from "./rex.ts";
 import type { ConnectionStatus } from "./rex.ts";
+import { createAttachment } from "./rex/attachment.ts";
 import { createSelection } from "./selection.ts";
 import { createSessionFinder, newerView, shellLayout } from "./session.ts";
 import { listenForShortcuts } from "./shortcuts.ts";
@@ -33,8 +34,6 @@ type PerformRequest = z.infer<typeof performRequest>;
 type SessionEvent = z.infer<typeof sessionEvent>;
 
 const DEFAULT_LABEL_ID_LENGTH = 8;
-
-const CONNECTION_ERRORS = new Set(["disconnected", "interrupted"]);
 
 const CONNECTION_TEXT: Record<ConnectionStatus, string> = {
   connected: "",
@@ -137,7 +136,7 @@ const tabName = (window: RexWindow) => {
 };
 
 const report = (error: Error) => {
-  if (!(error instanceof RexError && CONNECTION_ERRORS.has(error.code))) {
+  if (!(error instanceof RexError && error.code === "disconnected")) {
     showNotice(error.message);
   }
 };
@@ -154,7 +153,11 @@ const act = async <Result>(action: () => Promise<Result>) => {
   }
 };
 
-const rex = createRex(socketUrl(ROUTES.control));
+const rex = createRex({
+  connect: openControlSocket(socketUrl(ROUTES.control)),
+  retry: retryLater,
+});
+
 const { call } = rex;
 const isSeen = () => document.visibilityState === "visible";
 
@@ -360,6 +363,7 @@ const paneFor = (sessionId: string, { blockId }: Placement) => {
     call,
     look,
     sessionId,
+    canWrite: () => attachment.isAttached() && rex.isConnected(),
     dataUrl: socketUrl(ROUTES.data),
     onAction: (action) => {
       runPaneAction(action, blockId);
@@ -369,6 +373,11 @@ const paneFor = (sessionId: string, { blockId }: Placement) => {
         selection.focus(blockId);
         render();
       }
+    },
+    onInputLost: () => {
+      showNotice(
+        "Some of your input didn't reach Rex, and the rest was discarded. Check the command line before you go on."
+      );
     },
   });
 
@@ -524,7 +533,7 @@ const addTab = async (sessionId: string) => {
   }
 };
 
-const connect = async () => {
+const attach = async () => {
   const sessionId = await findSession();
 
   if (view !== null && view.session_id !== sessionId) {
@@ -541,14 +550,27 @@ const connect = async () => {
     isOpening = false;
 
     if ((attached.windows ?? []).length === 0) {
-      await addTab(sessionId);
+      void act(async () => {
+        await addTab(sessionId);
+      });
     }
   }
 };
 
+const attachment = createAttachment({
+  attach,
+  onAttached: () => {
+    for (const pane of panes.values()) {
+      pane.resumeInput();
+    }
+  },
+  onError: report,
+  retry: retryLater,
+});
+
 const newTerminal = () => {
   if (view === null) {
-    void act(connect);
+    attachment.start();
 
     return;
   }
@@ -693,14 +715,10 @@ rex.start({
   onStatus: (status) => {
     ui.connection.hidden = status === "connected";
     ui.connection.textContent = CONNECTION_TEXT[status];
-  },
-  onWelcome: () => {
-    void act(async () => {
-      await connect();
 
-      for (const pane of panes.values()) {
-        pane.resumeInput();
-      }
-    });
+    if (status !== "connected") {
+      attachment.stop();
+    }
   },
+  onWelcome: attachment.start,
 });

@@ -24,8 +24,8 @@ These were checked and do not hold.
 1. A queued reconnect does not navigate while toggle is still starting the server. The retry waits for the same `startServer` and then reads the tab. See `reconnectPage` in `src/mod/browser.ts`.
 2. A failed `tabs_select` after a same-origin navigate does not make the next toggle open another tab. The next lookup matches the origin already on the tab.
 3. History pieces do not copy the growing string once per piece. An eof or empty read returns before the measuring encode. The final piece is not encoded. Building the string with `+` does not keep a per-piece copy of the growing tail.
-4. A throw from the opening `session.new_window` does not leave the pane blank. `show` has already rendered, and `isOpening` is cleared before `addTab`. The empty state can show, and New terminal can try again. See `connect` in `src/web/app.ts`.
-5. A history read that fails because the control connection dropped is not lost. Rex also closes the data socket, with code 1001. The feed then starts over with a new ticket and reads the whole history. The console warning comes from the abandoned read. Checked with real Rex on 2026-12-26.
+4. A throw from the opening `session.new_window` does not leave the pane blank. `show` has already rendered, and `isOpening` is cleared before `addTab`. The empty state can show, and New terminal can try again. See `attach` in `src/web/app.ts`.
+5. A history read that fails because the control connection dropped is not lost. Rex also closes the data socket, with code 1001. The feed first tries to resume. Rex refuses that with code 1008, so the feed starts over with a new ticket and reads the whole history. The console warning comes from the abandoned read. Checked with real Rex on 2026-12-26. This depends on Rex refusing the resume. If Rex ever accepts it after such a drop, the history stays missing.
 
 These were real on the commit and are already changed in the dirty tree. Do not file them again. Do verify the fix if you touch the same code.
 
@@ -101,7 +101,7 @@ Expected: the exit line survives the screen snapshot and the history replace, or
 
 ## 6. A short 0x81 welcome throws and leaves the feed connecting
 
-Fixed on 2026-12-26. `readWelcome` in `src/web/rex/handshake.ts` checks the length. If the first message isn't a whole welcome, the feed closes the socket and starts over with a new ticket. The rest of this entry describes the old code.
+Fixed on 2026-12-26. `readWelcome` in `src/web/rex/handshake.ts` checks the length. If the first binary message isn't a whole welcome, the feed closes the socket and starts over with a new ticket. A text message is still ignored, so the feed keeps waiting. The rest of this entry describes the old code.
 
 `WELCOME` is `0x81`. `NONCE_AT` is 24.
 
@@ -111,7 +111,7 @@ Expected: a short welcome is rejected or ignored, and the feed retries or surfac
 
 ## 7. A failed terminal write drops the failed chunk and keys typed during the send
 
-Fixed on 2026-12-26. The code moved to `src/web/rex/input-queue.ts`. Keys that never left the page are kept and sent after the reconnect. A chunk that Rex may already have received is not sent again, because that could type it twice. The rest of this entry describes the old code.
+Fixed on 2026-12-26, but not as the last line asks. The code moved to `src/web/rex/input-queue.ts`. Keys typed while the page can't send are kept, and are sent once the page is attached again. A chunk that failed is not sent again, because Rex may already have received it. The keys typed behind it are discarded and a notice says so, because the command could otherwise run with a piece missing. The rest of this entry describes the old code.
 
 `flush` copies `buffered` and sets `buffered = ""` before `await send`. Keys typed during the await append to `buffered`. The `catch` sets `buffered = ""` again. The failed chunk is not put back, and the keys typed during the await are erased. Type `a`, then `b` before `com.superlogical.terminal.write` settles. If that call rejects, neither byte is sent.
 
@@ -157,7 +157,7 @@ Expected: a `?` segment suppresses only the query reply. Color sets in the same 
 
 ## 11. A bad Rex control frame throws or leaves the call hanging
 
-Fixed on 2026-12-26. `controlFrame` in `src/web/api.ts` never throws. A message that can't be read is skipped with a console warning. A response that can't be read rejects its own call at once with the code `unreadable`. The rest of this entry describes the old code.
+Fixed on 2026-12-26. `controlFrame` in `src/web/api.ts` never throws. A message that can't be read is skipped with a console warning. A response that can't be read rejects its own call at once with the code `unreadable`. That covers a malformed `error` and a payload that doesn't match its schema. A response with no readable `id` can't be matched, so its call still waits until the connection drops. The rest of this entry describes the old code.
 
 The message listener calls `receive` with no try.
 
@@ -208,7 +208,7 @@ Expected: the child's own text is the error when it wrote one. Startup keeps rea
 
 ## 16. A failed session lookup is an unhandled rejection
 
-Still present. `src/web/session.ts` lines 72–83.
+Fixed on 2026-12-26. `release` in `src/web/session.ts` uses `Promise.allSettled`. The rest of this entry describes the old code.
 
 `release` awaits the in-flight lookup in `try/finally` and does not catch. `void release(finding)` is a second consumer. The caller can catch `finding`. The floating `release` promise still rejects if `session.list` or `session.create` rejects.
 
@@ -216,7 +216,7 @@ Expected: `release` catches the lookup failure. Clearing `finding` in `finally` 
 
 ## 17. A throw before the first attach leaves the pane blank
 
-Still present. `src/web/app.ts`.
+Fixed on 2026-12-26 with a retry. `src/web/rex/attachment.ts` tries again, at most 4 seconds apart, until the attach works. The page shows the error as a notice. It stays blank behind the notice until then, because the empty state still doesn't show. The rest of this entry describes the old code.
 
 `isOpening` starts true (line 181). `ui.empty.hidden` is `window !== undefined || isOpening` (line 444). `connect` (line 523) awaits `findSession` and `session.attach` before `show`. A throw there never calls `render`, never clears `isOpening`, and `inSession` (line 183) does nothing without a view. `onWelcome` does not schedule another `connect` unless the socket welcomes again.
 

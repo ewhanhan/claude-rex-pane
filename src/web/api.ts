@@ -96,7 +96,7 @@ export const results = {
   "com.superlogical.terminal.resize": z.unknown(),
   "com.superlogical.terminal.set_theme": z.unknown(),
   "com.superlogical.terminal.title": z.object({ title: z.string() }),
-  "com.superlogical.terminal.write": z.object({ bytes_written: z.number() }),
+  "com.superlogical.terminal.write": z.unknown(),
   "data.connect": z.object({ ticket: z.string() }),
   "session.attach": z.object({ view: sessionView }),
   "session.close_window": z.object({ revision: z.number() }),
@@ -251,6 +251,11 @@ export const openUrlArgs = z.object({
   url: z.url({ protocol: /^https?$/u }),
 });
 
+export const UNREADABLE = {
+  code: "unreadable",
+  message: "The answer from Rex could not be read",
+};
+
 export const controlMessage = z.discriminatedUnion("type", [
   z.object({
     client: z
@@ -262,7 +267,10 @@ export const controlMessage = z.discriminatedUnion("type", [
     type: z.literal("welcome"),
   }),
   z.object({
-    error: z.object({ code: z.string(), message: z.string() }).optional(),
+    error: z
+      .object({ code: z.string(), message: z.string() })
+      .optional()
+      .catch(UNREADABLE),
     id: z.string(),
     payload: z.unknown().optional(),
     type: z.literal("response"),
@@ -270,14 +278,8 @@ export const controlMessage = z.discriminatedUnion("type", [
   z.object({ payload: serverEvent, type: z.literal("event") }),
 ]);
 
-const unreadableResponse = z
-  .object({ id: z.string(), type: z.literal("response") })
-  .transform(({ id }) => ({ id, type: "unreadable" }) as const);
-
 /** One text message from the control socket. */
-export const controlFrame = jsonText.pipe(
-  z.union([controlMessage, unreadableResponse])
-);
+export const controlFrame = jsonText.pipe(controlMessage);
 
 export const streamMessage = z.discriminatedUnion("type", [
   z.object({ cols: z.number(), rows: z.number(), type: z.literal("resize") }),

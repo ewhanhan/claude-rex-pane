@@ -1,46 +1,70 @@
-import { describe, expect, it } from "vite-plus/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 
-import { RexError } from "../rex.ts";
 import { createInputQueue } from "./input-queue.ts";
-
-const offline = () => new RexError("disconnected", "Not connected to Rex");
-
-const cutOff = () => new RexError("interrupted", "Connection to Rex lost");
-
-const settled = async () => {
-  const { promise, resolve } = Promise.withResolvers<null>();
-  setTimeout(() => {
-    resolve(null);
-  }, 0);
-  await promise;
-};
 
 const createWorld = () => {
   const requests: string[] = [];
   const answers: PromiseWithResolvers<null>[] = [];
+  const link = { isUp: true };
+  const losses: string[] = [];
 
-  const queue = createInputQueue(async (data) => {
-    const answer = Promise.withResolvers<null>();
-    requests.push(data);
-    answers.push(answer);
-    await answer.promise;
+  const queue = createInputQueue({
+    canSend: () => link.isUp,
+    onLost: () => {
+      losses.push("lost");
+    },
+    send: async (data) => {
+      const answer = Promise.withResolvers<null>();
+      requests.push(data);
+      answers.push(answer);
+      await answer.promise;
+    },
   });
 
+  const fail = async () => {
+    answers.shift()?.reject(new Error("failed"));
+    await vi.advanceTimersByTimeAsync(0);
+  };
+
   return {
+    fail,
+    losses,
     queue,
     requests,
     accept: async () => {
       answers.shift()?.resolve(null);
-      await settled();
+      await vi.advanceTimersByTimeAsync(0);
     },
-    fail: async (error: Error) => {
-      answers.shift()?.reject(error);
-      await settled();
+    drop: async () => {
+      link.isUp = false;
+      await fail();
+    },
+    pause: async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    },
+    reconnect: () => {
+      link.isUp = true;
+      queue.resume();
     },
   };
 };
 
 describe(createInputQueue, () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("sends one request at a time, with everything typed meanwhile", async () => {
     const { accept, queue, requests } = createWorld();
     queue.add("a");
@@ -54,44 +78,96 @@ describe(createInputQueue, () => {
     expect(requests).toStrictEqual(["a", "bc"]);
   });
 
-  it("keeps keys that never left, in order, until it can send", async () => {
-    const { fail, queue, requests } = createWorld();
+  it("keeps keys typed while it can't send, in order", async () => {
+    const { accept, drop, losses, queue, reconnect, requests } = createWorld();
     queue.add("a");
+    await accept();
+    await drop();
     queue.add("b");
-    await fail(offline());
+    queue.add("c");
 
     expect(requests).toStrictEqual(["a"]);
 
-    queue.resume();
+    reconnect();
 
-    expect(requests).toStrictEqual(["a", "ab"]);
+    expect(requests).toStrictEqual(["a", "bc"]);
+    expect(losses).toStrictEqual([]);
   });
 
-  it("adds new keys behind the ones it kept", async () => {
-    const { fail, queue, requests } = createWorld();
-    queue.add("a");
-    await fail(offline());
-    queue.add("b");
+  it("never runs a command with a piece missing", async () => {
+    const { accept, drop, losses, pause, queue, reconnect, requests } =
+      createWorld();
 
-    expect(requests).toStrictEqual(["a", "ab"]);
+    queue.add("rm -rf ");
+    await accept();
+    queue.add(".");
+    queue.add("/bu");
+    await drop();
+    queue.add("i");
+    await pause();
+    queue.add("l");
+    reconnect();
+    queue.add("d\r");
+
+    expect(requests).toStrictEqual(["rm -rf ", "."]);
+    expect(losses).toStrictEqual(["lost"]);
   });
 
-  it("never sends keys twice that Rex may have received", async () => {
-    const { fail, queue, requests } = createWorld();
+  it("takes new keys once it can send and the person has paused", async () => {
+    const { drop, pause, queue, reconnect, requests } = createWorld();
     queue.add("a");
+    await drop();
+    reconnect();
     queue.add("b");
-    await fail(cutOff());
+    await pause();
+    queue.add("c");
+
+    expect(requests).toStrictEqual(["a", "c"]);
+  });
+
+  it("keeps keys again in a later drop that lost nothing", async () => {
+    const { accept, drop, pause, queue, reconnect, requests } = createWorld();
+    queue.add("a");
+    await drop();
+    reconnect();
+    await pause();
+    await drop();
+    queue.add("b");
+    reconnect();
+    await accept();
 
     expect(requests).toStrictEqual(["a", "b"]);
   });
 
-  it("goes on with later keys when Rex refuses some", async () => {
-    const { fail, queue, requests } = createWorld();
+  it("discards the rest of the line when Rex refuses a piece", async () => {
+    const { fail, losses, pause, queue, requests } = createWorld();
     queue.add("a");
     queue.add("b");
-    await fail(new RexError("invalid", "No"));
+    await fail();
+    queue.add("c");
 
-    expect(requests).toStrictEqual(["a", "b"]);
+    expect(requests).toStrictEqual(["a"]);
+    expect(losses).toStrictEqual(["lost"]);
+
+    await pause();
+    queue.add("d");
+
+    expect(requests).toStrictEqual(["a", "d"]);
+  });
+
+  it("sends the pointer's input in order, but never keeps it", async () => {
+    const { accept, drop, queue, reconnect, requests } = createWorld();
+    queue.add("a");
+    queue.addPointer("<click>");
+    queue.add("b");
+    await accept();
+    await accept();
+    await drop();
+    queue.addPointer("<late click>");
+    queue.add("c");
+    reconnect();
+
+    expect(requests).toStrictEqual(["a", "<click>b", "c"]);
   });
 
   it("sends nothing when there is nothing to resume", () => {
