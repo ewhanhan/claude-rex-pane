@@ -1,0 +1,7 @@
+{
+  "name": "rex-pane",
+  "version": "0.1.0",
+  "description": "Opens Rex beside the conversation in the Claude desktop app.",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

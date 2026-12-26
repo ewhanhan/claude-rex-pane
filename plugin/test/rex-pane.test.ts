@@ -1,0 +1,356 @@
+import type { On } from "claude-code";
+import { describe, expect, mock, test } from "claude-code/testing";
+import type { Engine } from "claude-code/testing";
+
+const CLOSED_BROWSER = `{"browserOpen":false,"tabs":[]}
+The Browser pane isn't open yet. Call navigate with {"url": "https://…"} to open it.`;
+
+const FIRST_PORT = 5000;
+const HELD_MS = 540;
+const SECOND = 1000;
+const STEP_MS = 250;
+
+interface Tab {
+  origin: string;
+  readonly tabId: string;
+}
+
+interface World {
+  readonly calls: string[];
+  readonly hasRex: boolean;
+  readonly hasServer: boolean;
+  isServerUp: boolean;
+  readyAt: number;
+  serverStarts: number;
+  shown: string;
+  readonly tabs: Tab[];
+}
+
+const answer = (text: string) => ({ text, result: text });
+
+const refusal = (text: string) => ({ ...answer(text), isError: true });
+
+const nothing = (value?: never) => ({ value });
+
+const originOf = (url: string) => new URL(url).origin;
+
+const createWorld = (on: On, options: Partial<World> = {}) => {
+  const clock = mock.clock(on);
+  const startedAt = clock.now();
+  mock.store(on);
+
+  const world: World = {
+    calls: [],
+    hasRex: true,
+    hasServer: true,
+    isServerUp: false,
+    readyAt: 0,
+    serverStarts: 0,
+    shown: "none",
+    tabs: [],
+    ...options,
+  };
+
+  const pass = async (ms: number): Promise<void> => {
+    if (ms > 0) {
+      await clock.advance(STEP_MS);
+      await clock.settle();
+      await pass(ms - STEP_MS);
+    }
+  };
+
+  const waitForStop = async (): Promise<void> => {
+    if (world.isServerUp) {
+      await clock.sleep(STEP_MS);
+      await waitForStop();
+    }
+  };
+
+  const holdUntilShown = async () => {
+    await clock.sleep(0);
+
+    if (world.shown !== "preview") {
+      await clock.sleep(HELD_MS);
+    }
+  };
+
+  const addTab = (origin: string) => {
+    const tabId = `tab-${world.tabs.length}`;
+    world.tabs.push({ origin, tabId });
+
+    return JSON.stringify({ tabId });
+  };
+
+  on("command.register", () => ({ value: { command: "rex-pane" } }));
+  on("session.start", (_$, event) => ({ cwd: event.cwd }));
+  on("session.cwd", () => ({ value: "/Users/me/dev/app" }));
+  on("ui.log", () => nothing());
+  on("process.hookEnv", () => ({ value: { CLAUDE_PLUGIN_ROOT: "/mod" } }));
+  on("process.run", (_$, event) => ({
+    value: {
+      exitCode: 0,
+      isStderrTruncated: false,
+      isStdoutTruncated: false,
+      stderr: "",
+      stdout: event.argv[0] === "printenv" ? "/Users/me\n" : "v26.15.1\n",
+    },
+  }));
+  on("http.fetch", () =>
+    world.hasRex
+      ? { value: { headers: {}, ok: false, status: 404, text: "" } }
+      : { deny: "no socket" }
+  );
+  on("process.open", () => {
+    world.serverStarts += 1;
+
+    return { value: { pid: world.serverStarts } };
+  });
+  on("process.read", async () => {
+    if (world.hasServer && !world.isServerUp) {
+      world.isServerUp = true;
+      const origin = `http://localhost:${FIRST_PORT + world.serverStarts}`;
+
+      return {
+        value: { stream: "stdout", text: `{"url":"${origin}/#token=abc"}\n` },
+      };
+    }
+
+    await waitForStop();
+
+    return { value: { exit: { code: 1, signal: null } } };
+  });
+  on("process.close", () => nothing());
+
+  on("tool.call", { tool: "mcp__ccd_view__show_pane" }, (_$, event) => {
+    if (world.tabs.length === 0) {
+      return refusal("No page is open in the Browser pane.");
+    }
+
+    world.shown = String(event["pane"]);
+    world.calls.push(`show ${world.shown}`);
+
+    return answer("Showing");
+  });
+  on("tool.call", { tool: "mcp__Claude_Browser__tabs_context" }, () => {
+    if (clock.now() - startedAt < world.readyAt) {
+      return refusal("The Browser tools are not connected yet.");
+    }
+
+    return answer(
+      world.tabs.length > 0
+        ? JSON.stringify({ tabs: world.tabs })
+        : CLOSED_BROWSER
+    );
+  });
+  on("tool.call", { tool: "mcp__ccd_view__get_layout" }, () => {
+    const front = world.tabs.at(-1)?.tabId;
+
+    return answer(
+      JSON.stringify({
+        tabs: [{ shown: world.shown === "preview", tab_id: front }],
+        views: [{}],
+      })
+    );
+  });
+  on("tool.call", { tool: "mcp__Claude_Browser__tabs_close" }, (_$, event) => {
+    world.calls.push("close tab");
+    const at = world.tabs.findIndex(({ tabId }) => tabId === event["tabId"]);
+    world.tabs.splice(at, 1);
+
+    if (world.tabs.length === 0) {
+      world.shown = "none";
+    }
+
+    return answer("Closed");
+  });
+  on(
+    "tool.call",
+    { tool: "mcp__Claude_Browser__preview_start" },
+    async (_$, event) => {
+      world.calls.push("open page");
+      const text = addTab(originOf(String(event["url"])));
+      await holdUntilShown();
+
+      return answer(text);
+    }
+  );
+  on("tool.call", { tool: "mcp__Claude_Browser__navigate" }, (_$, event) => {
+    world.calls.push("load page");
+    const tab = world.tabs.find(({ tabId }) => tabId === event["tabId"]);
+
+    if (tab === undefined) {
+      return refusal("No such tab.");
+    }
+
+    tab.origin = originOf(String(event["url"]));
+
+    return answer("navigated");
+  });
+  on("tool.call", { tool: "mcp__Claude_Browser__tabs_select" }, async () => {
+    world.calls.push("select tab");
+    await holdUntilShown();
+
+    return answer("selected");
+  });
+
+  const stopServer = async () => {
+    world.isServerUp = false;
+    await pass(SECOND);
+  };
+
+  return { pass, stopServer, world };
+};
+
+const boot = async ($: Engine) => {
+  await $.session.start({
+    cwd: "/Users/me/dev/app",
+    isInteractive: true,
+    surface: "desktop",
+  });
+};
+
+const run = async ($: Engine) => {
+  const { text } = await $.command.run({
+    args: "",
+    command: "rex-pane",
+    origin: { kind: "composer" },
+    presentation: { columns: 80, isFullscreen: false },
+  });
+
+  return text;
+};
+
+const site = { origin: "https://example.com", tabId: "site" };
+const firstOrigin = `http://localhost:${FIRST_PORT + 1}`;
+const secondOrigin = `http://localhost:${FIRST_PORT + 2}`;
+
+describe("until Rex is asked for", () => {
+  test("nothing opens and nothing runs", async ($, on) => {
+    const { pass, world } = createWorld(on, { tabs: [site] });
+    await boot($);
+    world.shown = "terminal";
+    await pass(30 * SECOND);
+
+    expect(world.calls).toEqual([]);
+    expect(world.serverStarts).toBe(0);
+    expect(world.shown).toBe("terminal");
+  });
+});
+
+describe("/rex-pane", () => {
+  test("opens Rex without waiting for the call the app holds", async ($, on) => {
+    const { pass, world } = createWorld(on);
+    await boot($);
+    const text = run($);
+    await pass(HELD_MS / 2);
+
+    expect(world.shown).toBe("preview");
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([firstOrigin]);
+
+    await pass(SECOND);
+
+    expect(await text).toBe("Rex is open.");
+  });
+
+  test("closes Rex again and leaves the browser's own page", async ($, on) => {
+    const { pass, world } = createWorld(on, { tabs: [site] });
+    await boot($);
+    const opened = run($);
+    await pass(SECOND);
+    await opened;
+
+    expect(world.tabs).toHaveLength(2);
+
+    const closed = run($);
+    await pass(SECOND);
+
+    expect(await closed).toContain("Rex is closed here.");
+    expect(world.tabs).toEqual([site]);
+  });
+
+  test("brings Rex back to the front when it is hidden", async ($, on) => {
+    const { pass, world } = createWorld(on);
+    await boot($);
+    const opened = run($);
+    await pass(SECOND);
+    await opened;
+    world.shown = "diff";
+    const again = run($);
+    await pass(SECOND);
+
+    expect(await again).toBe("Rex is open.");
+    expect(world.shown).toBe("preview");
+    expect(world.tabs).toHaveLength(1);
+  });
+
+  test("reuses the page server after closing", async ($, on) => {
+    const { pass, world } = createWorld(on);
+    await boot($);
+
+    const opened = run($);
+    await pass(SECOND);
+    await opened;
+    const closed = run($);
+    await pass(SECOND);
+    await closed;
+    const again = run($);
+    await pass(SECOND);
+
+    expect(await again).toBe("Rex is open.");
+    expect(world.serverStarts).toBe(1);
+  });
+
+  test("says so when Rex is not running", async ($, on) => {
+    const { world } = createWorld(on, { hasRex: false });
+    await boot($);
+
+    expect(await run($)).toBe(
+      "Rex isn't running. Open the Rex app, then try again."
+    );
+    expect(world.shown).toBe("none");
+  });
+
+  test("says so when the page server cannot start", async ($, on) => {
+    createWorld(on, { hasServer: false });
+    await boot($);
+
+    expect(await run($)).toContain("Rex could not be opened.");
+  });
+});
+
+describe("a Rex tab whose page server is gone", () => {
+  test("reconnects in place when the mod loads again", async ($, on) => {
+    const { pass, stopServer, world } = createWorld(on);
+    await boot($);
+    const opened = run($);
+    await pass(SECOND);
+    await opened;
+    await stopServer();
+    world.shown = "diff";
+    world.calls.length = 0;
+    await boot($);
+    await pass(SECOND);
+
+    expect(world.calls).toEqual(["load page"]);
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([secondOrigin]);
+    expect(world.shown).toBe("diff");
+  });
+
+  test("is retried until the app's Browser tools are ready", async ($, on) => {
+    const { pass, stopServer, world } = createWorld(on);
+    await boot($);
+    const opened = run($);
+    await pass(SECOND);
+    await opened;
+    await stopServer();
+    world.readyAt = 10 * SECOND;
+    await boot($);
+    await pass(3 * SECOND);
+
+    expect(world.serverStarts).toBe(1);
+
+    await pass(20 * SECOND);
+
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([secondOrigin]);
+  });
+});

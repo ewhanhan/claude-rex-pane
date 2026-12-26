@@ -1,0 +1,284 @@
+import { z } from "zod";
+
+z.config({ jitless: true });
+
+const rectSchema = z.tuple([z.number(), z.number(), z.number(), z.number()]);
+
+export type Rect = z.infer<typeof rectSchema>;
+
+const layoutNode = z.object({
+  block_id: z.string().optional(),
+  rect: rectSchema,
+  get split() {
+    return z.object({ after: layoutNode, before: layoutNode }).optional();
+  },
+});
+
+export type LayoutNode = z.infer<typeof layoutNode>;
+
+const block = z.object({
+  block_id: z.string(),
+  creator_name: z.string().optional(),
+  label: z.string().optional(),
+});
+
+const layer = z.object({
+  blocks: z.array(block).nullish(),
+  kind: z.string(),
+  layout: layoutNode.nullish(),
+  state: z.string().optional(),
+});
+
+export type Layer = z.infer<typeof layer>;
+
+const rexWindow = z.object({
+  focused_block_id: z.string().nullish(),
+  label: z.string().optional(),
+  layers: z.array(layer).nullish(),
+  tiled_zoomed_block_id: z.string().nullish(),
+  window_id: z.string(),
+  zoomed_block_id: z.string().nullish(),
+});
+
+export type RexWindow = z.infer<typeof rexWindow>;
+
+const sessionView = z.object({
+  active_window_id: z.string().nullish(),
+  label: z.string().optional(),
+  revision: z.number(),
+  session_id: z.string(),
+  windows: z.array(rexWindow).nullish(),
+});
+
+export type SessionView = z.infer<typeof sessionView>;
+
+const processInfo = z.object({
+  argv0: z.string().optional(),
+  cwd: z.string().optional(),
+  name: z.string(),
+  script: z.string().optional(),
+});
+
+export const processState = z.object({
+  child: processInfo.nullish(),
+  foreground: processInfo.nullish(),
+  home: z.string().optional(),
+});
+
+export type ProcessState = z.infer<typeof processState>;
+
+export const results = {
+  "block.close": z.object({ block_id: z.string() }),
+  "client.reply": z.unknown(),
+  "client.undo_close": z.object({ session_id: z.string().optional() }),
+  "com.superlogical.terminal.blob_read": z.object({
+    data: z.string(),
+    eof: z.boolean(),
+  }),
+  "com.superlogical.terminal.format": z.object({
+    content: z.string(),
+    id: z.number().optional(),
+    total: z.number().optional(),
+  }),
+  "com.superlogical.terminal.process": processState,
+  "com.superlogical.terminal.resize": z.unknown(),
+  "com.superlogical.terminal.set_theme": z.unknown(),
+  "com.superlogical.terminal.title": z.object({ title: z.string() }),
+  "com.superlogical.terminal.write": z.object({ bytes_written: z.number() }),
+  "data.connect": z.object({ ticket: z.string() }),
+  "session.attach": z.object({ view: sessionView }),
+  "session.close_window": z.object({ revision: z.number() }),
+  "session.create": z.object({ session_id: z.string() }),
+  "session.focus_block": z.object({ revision: z.number() }),
+  "session.focus_direction": z.object({ revision: z.number() }),
+  "session.focus_next_pane": z.object({ revision: z.number() }),
+  "session.focus_previous_pane": z.object({ revision: z.number() }),
+  "session.focus_window": z.object({ revision: z.number() }),
+  "session.list": z.object({
+    sessions: z
+      .array(z.object({ label: z.string().optional(), session_id: z.string() }))
+      .nullish(),
+  }),
+  "session.new_split": z.object({ block_ids: z.array(z.string()).nullish() }),
+  "session.new_window": z.object({ window_id: z.string().nullish() }),
+  "session.own_block": z.unknown(),
+  "session.view": sessionView,
+  "session.zoom_block": z.object({ zoomed: z.boolean() }),
+} as const;
+
+export type RexMethod = keyof typeof results;
+
+export type RexResult<Method extends RexMethod> = z.infer<
+  (typeof results)[Method]
+>;
+
+type ResultSchemas = {
+  readonly [Method in RexMethod]: z.ZodType<RexResult<Method>>;
+};
+
+export const resultSchemas: ResultSchemas = results;
+
+interface InSession {
+  readonly session_id: string;
+}
+
+interface InBlock extends InSession {
+  readonly block_id: string;
+}
+
+interface WithArgs<Args> extends InBlock {
+  readonly args: Args;
+}
+
+interface Layout {
+  readonly block: {
+    readonly flavor: string;
+    readonly options: { readonly cwd?: string };
+  };
+}
+
+interface NoArgs {
+  readonly [key: string]: never;
+}
+
+export interface RexParams {
+  "block.close": InBlock;
+  "client.reply": {
+    readonly call_id: string;
+    readonly error?: { readonly code: string; readonly message: string };
+    readonly result?: null;
+  };
+  "client.undo_close": NoArgs;
+  "com.superlogical.terminal.blob_read": WithArgs<{
+    readonly id: number;
+    readonly max_bytes: number;
+    readonly offset: number;
+  }>;
+  "com.superlogical.terminal.format": WithArgs<{
+    readonly area?: {
+      readonly from: { readonly tag: "active"; readonly x: 0; readonly y: 0 };
+    };
+    readonly extra_charsets: boolean;
+    readonly extra_cursor: boolean;
+    readonly extra_keyboard: boolean;
+    readonly extra_modes: boolean;
+    readonly extra_scrolling_region: boolean;
+    readonly extra_style: boolean;
+    readonly extra_tabstops: boolean;
+    readonly format: "vt";
+    readonly max_bytes: number;
+  }>;
+  "com.superlogical.terminal.process": WithArgs<NoArgs>;
+  "com.superlogical.terminal.resize": WithArgs<{
+    readonly columns: number;
+    readonly rows: number;
+  }>;
+  "com.superlogical.terminal.set_theme": WithArgs<{
+    readonly background: string;
+    readonly cursor: string;
+    readonly foreground: string;
+    readonly palette: string[];
+    readonly scheme: "dark" | "light";
+  }>;
+  "com.superlogical.terminal.title": WithArgs<NoArgs>;
+  "com.superlogical.terminal.write": WithArgs<{ readonly data: string }>;
+  "data.connect": InBlock & {
+    readonly data_ref_id: string;
+    readonly subprotocol: string;
+  };
+  "session.attach": InSession;
+  "session.close_window": InSession & { readonly window_id: string };
+  "session.create": {
+    readonly idempotency_key?: string;
+    readonly initial_windows: readonly { readonly layout: Layout }[];
+    readonly label: string;
+  };
+  "session.focus_block": InBlock;
+  "session.focus_direction": InSession & { readonly direction: string };
+  "session.focus_next_pane": InSession & { readonly wrap: boolean };
+  "session.focus_previous_pane": InSession & { readonly wrap: boolean };
+  "session.focus_window": InSession & { readonly window_id: string };
+  "session.list": NoArgs;
+  "session.new_split": InSession & {
+    readonly anchor_id?: string;
+    readonly direction: "horizontal" | "vertical";
+    readonly focus: boolean;
+    readonly layout: Layout;
+    readonly side: "after" | "before";
+  };
+  "session.new_window": InSession & { readonly layout: Layout };
+  "session.own_block": InSession & {
+    readonly block_ids: readonly string[];
+    readonly mode: "request" | "take";
+  };
+  "session.view": InSession;
+  "session.zoom_block": InSession & { readonly block_id?: string };
+}
+
+const blockEvent = z.object({
+  block_id: z.string(),
+  name: z.string(),
+  payload: z.unknown().optional(),
+});
+
+export const serverEvent = z.object({
+  payload: z.unknown().optional(),
+  type: z.string(),
+});
+
+export type ServerEvent = z.infer<typeof serverEvent>;
+
+export const sessionEvent = z.object({
+  event: z.object({ payload: blockEvent, type: z.literal("block_event") }),
+  session_id: z.string(),
+});
+
+export const sessionScope = z.object({
+  event: z.object({ type: z.string() }).optional(),
+  session_id: z.string(),
+});
+
+export const performRequest = z.object({
+  action: z.string(),
+  args: z.unknown().optional(),
+  call_id: z.string(),
+});
+
+export const openUrlArgs = z.object({
+  url: z.url({ protocol: /^https?$/u }),
+});
+
+export const controlMessage = z.discriminatedUnion("type", [
+  z.object({
+    client: z
+      .object({
+        reconnect_token: z.string().optional(),
+        resumed: z.boolean().optional(),
+      })
+      .optional(),
+    type: z.literal("welcome"),
+  }),
+  z.object({
+    error: z.object({ code: z.string(), message: z.string() }).optional(),
+    id: z.string(),
+    payload: z.unknown().optional(),
+    type: z.literal("response"),
+  }),
+  z.object({ payload: serverEvent, type: z.literal("event") }),
+]);
+
+export const streamMessage = z.discriminatedUnion("type", [
+  z.object({ cols: z.number(), rows: z.number(), type: z.literal("resize") }),
+  z.object({
+    background: z.string().optional(),
+    cursor: z.string().optional(),
+    foreground: z.string().optional(),
+    palette: z.array(z.string()).nullish(),
+    type: z.literal("theme"),
+  }),
+  z.object({ exit_code: z.number(), type: z.literal("child_exited") }),
+]);
+
+export type StreamMessage = z.infer<typeof streamMessage>;
+
+export type ThemeMessage = Extract<StreamMessage, { type: "theme" }>;

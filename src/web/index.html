@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Rex</title>
+    <script type="application/json" id="appearance"></script>
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./app.ts"></script>
+  </head>
+  <body>
+    <header id="bar" class="bar" hidden>
+      <nav aria-label="Tabs">
+        <ul id="tabs" class="tabs"></ul>
+      </nav>
+      <div class="actions">
+        <button type="button" id="new-tab" aria-label="New tab" title="New tab">
+          +
+        </button>
+        <button
+          type="button"
+          id="split-right"
+          class="bar-split"
+          aria-label="Split right"
+          title="Split right (⌘D)"
+          disabled
+        >
+          ◫
+        </button>
+        <button
+          type="button"
+          id="split-down"
+          class="bar-split"
+          aria-label="Split down"
+          title="Split down (⇧⌘D)"
+          disabled
+        >
+          ⊟
+        </button>
+      </div>
+    </header>
+    <p id="connection" class="banner" role="status" hidden></p>
+    <div id="notice" class="banner" hidden>
+      <p id="notice-text" role="status"></p>
+      <button type="button" id="notice-close" aria-label="Dismiss message">
+        ×
+      </button>
+    </div>
+    <main class="stage">
+      <div id="panes" class="panes"></div>
+      <div id="empty" class="empty" hidden>
+        <p>No terminals</p>
+        <button type="button" id="empty-new">New terminal</button>
+      </div>
+    </main>
+    <template id="pane-template">
+      <section class="pane">
+        <header class="pane-header">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.5 4 6.5 8l-4 4M8.5 12.5h5" />
+          </svg>
+          <p class="pane-title">
+            <span class="pane-program"></span>
+            <span class="pane-folder"></span>
+          </p>
+          <div class="pane-actions">
+            <button
+              type="button"
+              data-action="newTab"
+              aria-label="New tab"
+              title="New tab"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 3.5v9M3.5 8h9" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-action="splitRight"
+              aria-label="Split right"
+              title="Split right (⌘D)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M3.5 3h9A1.5 1.5 0 0 1 14 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7A1.5 1.5 0 0 1 3.5 3ZM8 3v10"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-action="splitDown"
+              aria-label="Split down"
+              title="Split down (⇧⌘D)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M3.5 3h9A1.5 1.5 0 0 1 14 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7A1.5 1.5 0 0 1 3.5 3ZM2 8h12"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-action="toggleZoom"
+              aria-label="Zoom pane"
+              title="Zoom pane (⇧⌘↩)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3 6.5V3h3.5M3 3l4 4M13 9.5V13H9.5M13 13 9 9" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-action="closePane"
+              aria-label="Close pane"
+              title="Close pane"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m4 4 8 8M12 4l-8 8" />
+              </svg>
+            </button>
+          </div>
+        </header>
+        <div class="pane-body"></div>
+        <p class="pane-status" role="status"></p>
+      </section>
+    </template>
+  </body>
+</html>

@@ -1,0 +1,34 @@
+{
+  "name": "claude-rex-pane",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Rex terminal pane inside the Claude desktop app.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "bench": "vp build --mode bench --outDir ../../bench/build/page --emptyOutDir && vp pack && cp plugin/server.js bench/build/server.js && node bench/run.ts",
+    "build": "vp build && vp pack",
+    "check": "vp check && claude plugin validate plugin",
+    "page": "node src/server/server.ts",
+    "test": "vp test run && vp pack && claude plugin test plugin",
+    "verify": "pnpm run check && pnpm run test && pnpm run bench"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-unicode11": "0.9.0",
+    "@xterm/xterm": "6.0.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@interfere/landmines": "0.5.0",
+    "@types/node": "26.6.12",
+    "eslint-plugin-sonarjs": "4.2.3",
+    "playwright-core": "1.66.1",
+    "typescript": "7.1.2",
+    "ultracite": "8.4.1",
+    "vite-plus": "1.11.1"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}
