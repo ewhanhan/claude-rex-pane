@@ -179,12 +179,20 @@ export const createTerminal = (
   xterm.open(container);
   const stopBlinking = blinkCursor(container);
 
+  const copySelection = () => {
+    if (xterm.hasSelection()) {
+      void navigator.clipboard.writeText(xterm.getSelection());
+    }
+  };
+
   if (copyOnSelect) {
-    container.addEventListener("mouseup", () => {
-      if (xterm.hasSelection()) {
-        void navigator.clipboard.writeText(xterm.getSelection());
-      }
-    });
+    container.addEventListener(
+      "mousedown",
+      () => {
+        document.addEventListener("mouseup", copySelection, { once: true });
+      },
+      true
+    );
   }
 
   return {

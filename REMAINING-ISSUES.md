@@ -175,7 +175,9 @@ Expected: a non-JSON frame is ignored or failed without escaping the listener. A
 
 ## 12. Copy-on-select misses a mouseup in the pane margin
 
-Still present. `src/web/terminal.ts` lines 158–163: `mouseup` on the pane body only. `src/web/styles.css` `.pane-body` has `margin: 8px 9px` (around line 235). That margin is outside the node's box, so a release there targets `.pane` and does not reach the listener. xterm ends the drag on `document` `mouseup` and does not clear the selection. Nothing else calls `clipboard.writeText`.
+Fixed on 2026-12-26. In `src/web/terminal.ts`, a `mousedown` in the pane waits for the next `mouseup` anywhere in the page, and then copies that pane's selection. This also fixes a drag from one split pane into another, which used to copy the other pane's old selection. The rest of this entry describes the old code.
+
+`mouseup` on the pane body only. `src/web/styles.css` `.pane-body` has `margin: 8px 9px` (around line 235). That margin is outside the node's box, so a release there targets `.pane` and does not reach the listener. xterm ends the drag on `document` `mouseup` and does not clear the selection. Nothing else calls `clipboard.writeText`.
 
 `src/web/selection.ts` holds tab, focus, and zoom state. It does not attach a copy listener.
 
