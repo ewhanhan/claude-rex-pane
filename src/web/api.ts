@@ -218,6 +218,25 @@ export interface RexParams {
   "session.view": InSession;
 }
 
+const SHELL_FLAVOR = "com.superlogical.terminal.shell";
+
+export const shellLayout = (cwd: string) =>
+  ({ block: { flavor: SHELL_FLAVOR, options: { cwd } } }) satisfies Layout;
+
+interface NewSession {
+  readonly cwd: string;
+  readonly key: string | null;
+  readonly label: string;
+}
+
+/** Rex answers a request that repeats a key with the session it made before. */
+export const newSession = ({ cwd, key, label }: NewSession) =>
+  ({
+    initial_windows: [{ layout: shellLayout(cwd) }],
+    label,
+    ...(key !== null && { idempotency_key: `rex-pane:${key}` }),
+  }) satisfies RexParams["session.create"];
+
 const blockEvent = z.object({
   block_id: z.string(),
   name: z.string(),

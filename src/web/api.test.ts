@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   controlFrame,
   controlMessage,
+  newSession,
   performRequest,
   serverEvent,
 } from "./api.ts";
@@ -43,4 +44,30 @@ describe("control messages", () => {
       expect(controlFrame.safeParse(text).success).toBeFalsy();
     }
   );
+});
+
+describe(newSession, () => {
+  const folder = { cwd: "/work", label: "pane" };
+
+  const layout = {
+    block: {
+      flavor: "com.superlogical.terminal.shell",
+      options: { cwd: "/work" },
+    },
+  };
+
+  it("opens one shell in the folder, and repeats the folder's key", () => {
+    expect(newSession({ ...folder, key: "folder-key" })).toStrictEqual({
+      idempotency_key: "rex-pane:folder-key",
+      initial_windows: [{ layout }],
+      label: "pane",
+    });
+  });
+
+  it("leaves the key out when there is none", () => {
+    expect(newSession({ ...folder, key: null })).toStrictEqual({
+      initial_windows: [{ layout }],
+      label: "pane",
+    });
+  });
 });

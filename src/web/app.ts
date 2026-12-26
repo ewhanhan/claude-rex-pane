@@ -4,14 +4,17 @@ import { ROUTES } from "../shared/page-protocol.ts";
 import type { AddressField } from "../shared/page-protocol.ts";
 import { reloadOnNewAddress, takeAddress } from "./address.ts";
 import {
+  newSession,
   openUrlArgs,
   performRequest,
   sessionEvent,
   sessionScope,
   processState,
+  shellLayout,
 } from "./api.ts";
 import type { RexWindow, ServerEvent, SessionView } from "./api.ts";
 import { themeFor } from "./core/color-scheme.ts";
+import { createSessionFinder } from "./core/session-finder.ts";
 import { find, nextEvent } from "./dom.ts";
 import { placePanes } from "./layout.ts";
 import type { Placement } from "./layout.ts";
@@ -23,7 +26,7 @@ import { createRex, openControlSocket, retryLater, RexError } from "./rex.ts";
 import type { ConnectionStatus } from "./rex.ts";
 import { createAttachment } from "./rex/attachment.ts";
 import { createSelection } from "./selection.ts";
-import { createSessionFinder, newerView, shellLayout } from "./session.ts";
+import { newerView } from "./session.ts";
 import { listenForShortcuts } from "./shortcuts.ts";
 import type { ShortcutAction } from "./shortcuts.ts";
 import { applyTheme } from "./theme.ts";
@@ -172,10 +175,17 @@ const untilSeen = async (): Promise<void> => {
 const memory = createMemory(cwd, token);
 
 const findSession = createSessionFinder({
-  call,
-  cwd,
-  label,
   untilSeen,
+  create: async (key) => {
+    const made = await call("session.create", newSession({ cwd, key, label }));
+
+    return made.session_id;
+  },
+  list: async () => {
+    const { sessions } = await call("session.list", {});
+
+    return sessions?.map((each) => each.session_id) ?? [];
+  },
   memory: {
     ...memory,
     remember: async (id) => {
