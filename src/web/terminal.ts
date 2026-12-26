@@ -23,9 +23,11 @@ const KEY_EVENTS = [
   "paste",
 ];
 
-const POINTER_EVENTS = ["mousedown", "mouseup", "wheel"];
+const POINTER_EVENTS = ["mousedown", "wheel"];
 
 const FOCUS_EVENTS = ["focusin", "focusout"];
+
+const PRIMARY_BUTTON = 0;
 
 const ANSI = [
   "black",
@@ -167,17 +169,16 @@ export const createTerminal = (
     container.addEventListener(type, markInput, true);
   }
 
-  container.addEventListener(
-    "mousemove",
-    (event) => {
-      if (event.buttons) {
-        markPointer();
-      }
-    },
-    true
-  );
-  xterm.open(container);
-  const stopBlinking = blinkCursor(container);
+  const markDrag = (event: MouseEvent) => {
+    if (event.buttons) {
+      markPointer();
+    }
+  };
+
+  const endDrag = () => {
+    markPointer();
+    document.removeEventListener("mousemove", markDrag, true);
+  };
 
   const copySelection = () => {
     if (xterm.hasSelection()) {
@@ -185,15 +186,23 @@ export const createTerminal = (
     }
   };
 
-  if (copyOnSelect) {
-    container.addEventListener(
-      "mousedown",
-      () => {
+  container.addEventListener(
+    "mousedown",
+    ({ button }) => {
+      document.addEventListener("mousemove", markDrag, true);
+      document.addEventListener("mouseup", endDrag, {
+        capture: true,
+        once: true,
+      });
+
+      if (copyOnSelect && button === PRIMARY_BUTTON) {
         document.addEventListener("mouseup", copySelection, { once: true });
-      },
-      true
-    );
-  }
+      }
+    },
+    true
+  );
+  xterm.open(container);
+  const stopBlinking = blinkCursor(container);
 
   return {
     dispose: () => {
