@@ -8,11 +8,13 @@ import path from "node:path";
 import type { Duplex } from "node:stream";
 
 import { REX_HOST } from "../shared/host.ts";
+import { greetingFor, ROUTES } from "../shared/page-protocol.ts";
+import { REX_SOCKET } from "../shared/rex-socket.ts";
 import { readAppearance } from "./appearance.ts";
 import { listenOnLoopback } from "./loopback.ts";
 import { createSessions } from "./sessions.ts";
 
-const UPSTREAM_PATHS = new Set(["/api/control", "/api/data"]);
+const UPSTREAM_PATHS = new Set<string>([ROUTES.control, ROUTES.data]);
 
 const DROPPED_HEADERS = new Set([
   "cookie",
@@ -30,9 +32,7 @@ const CONTENT_TYPES = new Map([
 const APPEARANCE_START = '<script type="application/json" id="appearance">';
 const EMPTY_APPEARANCE = `${APPEARANCE_START}</script>`;
 
-const rexSocket =
-  process.env["REX_SOCKET"] ??
-  path.join(homedir(), "Library/Application Support/rex/server.sock");
+const rexSocket = process.env["REX_SOCKET"] ?? path.join(homedir(), REX_SOCKET);
 
 const pageFolder =
   process.argv[2] ?? path.join(import.meta.dirname, "../../plugin/page");
@@ -181,9 +181,9 @@ const route = async (request: IncomingMessage, response: ServerResponse) => {
   const url = readUrl(request);
   const file = method === "GET" ? page.get(url?.pathname ?? "") : undefined;
 
-  if (url?.pathname === "/session") {
+  if (url?.pathname === ROUTES.session) {
     await answerSession(method, url.searchParams, response);
-  } else if (method === "GET" && url?.pathname === "/appearance.json") {
+  } else if (method === "GET" && url?.pathname === ROUTES.appearance) {
     await sendAppearance(response);
   } else if (file === undefined) {
     response.writeHead(404).end("Not found");
@@ -239,9 +239,9 @@ const port = await listenOnLoopback(() =>
   }).on("upgrade", joinRex)
 );
 
-const url = `http://${REX_HOST}:${port}/#token=${token}`;
+const greeting = greetingFor(`http://${REX_HOST}:${port}`, token);
 
-process.stdout.write(`${JSON.stringify({ url })}\n`);
+process.stdout.write(`${JSON.stringify(greeting)}\n`);
 
 process.stdin.on("end", () => {
   process.exit();

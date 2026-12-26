@@ -3,9 +3,7 @@ import { once } from "node:events";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
-import { z } from "zod";
-
-const greeting = z.object({ url: z.string() });
+import { addressFor, greetingSchema } from "../src/shared/page-protocol.ts";
 
 export const startBuild = async (folder: string) => {
   const server = spawn(
@@ -15,12 +13,12 @@ export const startBuild = async (folder: string) => {
   );
 
   const lines = await once(createInterface(server.stdout), "line");
-  const { url } = greeting.parse(JSON.parse(lines.join("")));
+  const greeting = greetingSchema.parse(JSON.parse(lines.join("")));
 
   return {
     name: path.basename(folder),
     addressOf: (label: string, cwd: string) =>
-      `${url}&${new URLSearchParams({ cwd, label }).toString()}`,
+      addressFor(greeting, { cwd, label }),
     stop: () => {
       server.kill();
     },

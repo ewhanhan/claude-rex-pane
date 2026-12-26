@@ -1,5 +1,7 @@
 import type { z } from "zod";
 
+import { ROUTES } from "../shared/page-protocol.ts";
+import type { AddressField } from "../shared/page-protocol.ts";
 import { reloadOnNewAddress, takeAddress } from "./address.ts";
 import {
   openUrlArgs,
@@ -57,7 +59,7 @@ const fragment = takeAddress();
 
 reloadOnNewAddress();
 
-const required = (name: string) => {
+const required = (name: AddressField) => {
   const value = fragment.get(name) ?? "";
 
   if (value !== "") {
@@ -150,7 +152,7 @@ const act = async <Result>(action: () => Promise<Result>) => {
   }
 };
 
-const rex = createRex(socketUrl("/api/control"));
+const rex = createRex(socketUrl(ROUTES.control));
 const { call } = rex;
 const isSeen = () => document.visibilityState === "visible";
 
@@ -356,7 +358,7 @@ const paneFor = (sessionId: string, { blockId }: Placement) => {
     call,
     look,
     sessionId,
-    dataUrl: socketUrl("/api/data"),
+    dataUrl: socketUrl(ROUTES.data),
     onAction: (action) => {
       runPaneAction(action, blockId);
     },

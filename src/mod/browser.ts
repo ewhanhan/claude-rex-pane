@@ -1,6 +1,7 @@
 import type { EngineInterface } from "claude-code";
 
 import { REX_HOST } from "../shared/host.ts";
+import { addressFor } from "../shared/page-protocol.ts";
 import { isTabShown, readBrowserTabs } from "./panes.ts";
 import type { PageServer } from "./server.ts";
 
@@ -70,11 +71,8 @@ const findPage = async ($: EngineInterface) => {
   return tab === undefined ? null : { ...previous, tabId: tab.tabId };
 };
 
-const addressOf = (page: PageServer, cwd: string) => {
-  const place = new URLSearchParams({ cwd, label: folderLabel(cwd) });
-
-  return `${page.url}&${place.toString()}`;
-};
+const addressOf = (page: PageServer, cwd: string) =>
+  addressFor(page, { cwd, label: folderLabel(cwd) });
 
 export const showPage = async ($: EngineInterface, page: PageServer) => {
   const cwd = await $.session.cwd();

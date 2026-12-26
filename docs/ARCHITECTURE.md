@@ -16,7 +16,7 @@ The plugin is three programs that run in three places.
 
 Two more folders support them:
 
-- `src/shared` holds only what crosses from one program to another.
+- `src/shared` holds only what more than one program uses.
 - `bench` measures a built page against the real Rex app.
 
 The programs start in this order:
@@ -62,7 +62,7 @@ Keep `bench` and `src/server` in separate configs. `bench` loads the types of xt
 Change these with care, because something outside the program relies on each one.
 
 - **Rex's protocol.** Rex owns it. `src/web/api.ts` describes its messages, and `src/web/rex.ts` names the API revision. `src/web/feed.ts` and `src/web/stream.ts` know the layout of the data socket's bytes.
-- **The agreements between the three programs.** These are the greeting line, the fields in the page's address, `/session`, and `/appearance.json`. The programs ship together, so one change can update every side.
+- **The agreements between the three programs.** These are the greeting line, the fields in the page's address, and the routes of the page server. `src/shared/page-protocol.ts` defines them. The programs ship together, so one change can update every side.
 - **The remembered sessions.** The page server writes one `.session` file for each folder. The file's name is the SHA-256 hash of the folder's path, and its content is the session's ID. These files outlive a release, so a new version must still read the old ones.
 
 Nothing else is a boundary. In particular, `PluginState["rex-pane"]` in `plugin/types` is the mod's own note about its open tab. Only `src/mod/browser.ts` reads it.
@@ -98,7 +98,6 @@ These are the names to use when a file moves or splits. A name under "New" joins
 | `src/web/ui` | `tabs.ts`, `pane.ts`, `notice.ts`, `shortcuts.ts`, `page-theme.ts`, `retry.ts`, `dom.ts` |
 | `src/web` | `app.ts`, `page-server-client.ts` |
 | `src/server` | New: `routes.ts`, `proxy.ts`, `rex-settings.ts` |
-| `src/shared` | New: `page-protocol.ts`, `rex-socket.ts` |
 
 Keep the names `app.ts`, `server.ts`, and `register.ts` for the entries. The build and launch paths depend on them.
 
@@ -122,8 +121,7 @@ Remove an entry when you fix it.
 - `src/web/pane.ts` builds a pane's frame, opens its data socket, and calls Rex.
 - `src/web/feed.ts` imports `RexError` from `src/web/rex.ts`, which also opens the control socket.
 - A call to `activeWindow` in `src/web/app.ts` can change the current tab, the focus order, and the zoom.
-- The greeting's schema has separate copies in `src/mod/server.ts`, `bench/builds.ts`, and `src/server/server.test.ts`.
-- The path of Rex's socket has separate copies in `src/mod/server.ts` and `src/server/server.ts`.
+- The names of the fields in a `/session` request have separate copies in `src/web/memory.ts` and `src/server/server.ts`. The ID of the `appearance` element has copies in `src/web/index.html`, `src/web/look.ts`, and `src/server/server.ts`.
 - `src/web/stream.ts` drops a malformed message and reports nothing.
 - `src/web/rex.ts` throws from its socket listener when a message isn't JSON. `src/web/feed.ts` does the same when a welcome is too short.
 - In `src/server/appearance.ts`, one theme that can't be read discards all of them.

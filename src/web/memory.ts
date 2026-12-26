@@ -1,16 +1,14 @@
-import { z } from "zod";
-
-const recalled = z.object({ id: z.string().nullable(), key: z.string() });
+import { rememberedSchema, ROUTES } from "../shared/page-protocol.ts";
 
 export const createMemory = (cwd: string, token: string) => {
   const address = (values: Readonly<Record<string, string>> = {}) =>
-    `/session?${new URLSearchParams({ cwd, token, ...values }).toString()}`;
+    `${ROUTES.session}?${new URLSearchParams({ cwd, token, ...values }).toString()}`;
 
   return {
     recall: async () => {
       const response = await fetch(address());
 
-      return recalled.parse(await response.json());
+      return rememberedSchema.parse(await response.json());
     },
     remember: async (id: string) => {
       const { ok } = await fetch(address({ id }), { method: "PUT" });

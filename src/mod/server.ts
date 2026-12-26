@@ -1,10 +1,10 @@
 import type { EngineInterface } from "claude-code";
 import { z } from "zod/mini";
 
-const NODE_MAJOR = 22;
-const REX_SOCKET = "Library/Application Support/rex/server.sock";
+import { greetingSchema } from "../shared/page-protocol.ts";
+import { REX_SOCKET } from "../shared/rex-socket.ts";
 
-const greeting = z.object({ url: z.string() });
+const NODE_MAJOR = 22;
 
 const folders = z.object({
   CLAUDE_PLUGIN_DATA: z.string(),
@@ -85,7 +85,7 @@ export const startServer = async (
     );
   }
 
-  const { url } = greeting.parse(JSON.parse(first.text));
+  const { url } = greetingSchema.parse(JSON.parse(first.text));
 
   const waitForExit = async (): Promise<void> => {
     const piece = await $.process.read({ token });
