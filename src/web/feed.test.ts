@@ -101,6 +101,9 @@ const harness = () => {
       };
     },
     screen: {
+      replace: (content) => {
+        writes.push(content);
+      },
       resize: (columns, rows) => {
         sizes.push([columns, rows]);
       },
@@ -257,6 +260,62 @@ describe("terminal feed", () => {
     expect(world.counts.history).toBe(8);
     expect(world.writes).not.toContain(HISTORY);
     expect(world.feed.status()).toBe("live");
+  });
+
+  it("takes Rex's copy again on request, in one step", async () => {
+    const world = await started();
+    await world.paint();
+    world.feed.refresh();
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(world.writes).toStrictEqual([SCREEN, SCREEN, HISTORY, HISTORY]);
+  });
+
+  it("reads Rex's copy once when asked twice at the same time", async () => {
+    const world = await started();
+    await world.paint();
+    world.feed.refresh();
+    world.feed.refresh();
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(world.counts.history).toBe(2);
+  });
+
+  it("lets the first paint finish when asked for a copy meanwhile", async () => {
+    const world = await started();
+    world.during.push(() => {
+      world.during.length = 0;
+      world.channel().onMessage(encode("late"));
+    });
+    world.channel().onMessage(resize);
+    world.feed.refresh();
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(world.writes).toStrictEqual([SCREEN, SCREEN, HISTORY]);
+  });
+
+  it("drops a copy that was read before a resize", async () => {
+    const world = await started();
+    await world.paint();
+    world.duringHistory.push(() => {
+      world.duringHistory.length = 0;
+      world.channel().onMessage(resize);
+    });
+    world.feed.refresh();
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(world.counts.history).toBe(3);
+    expect(world.writes).toStrictEqual([SCREEN, SCREEN, HISTORY, HISTORY]);
+  });
+
+  it("has nothing to take from Rex while hidden", async () => {
+    const world = await started();
+    await world.paint();
+    world.feed.setActive(false);
+    world.feed.refresh();
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(world.counts.history).toBe(1);
   });
 
   it("closes the socket when hidden and starts fresh when shown", async () => {

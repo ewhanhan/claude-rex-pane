@@ -35,6 +35,7 @@ export interface ChannelHandlers {
 }
 
 export interface Screen {
+  readonly replace: (content: string) => void;
   readonly resize: (columns: number, rows: number) => void;
   readonly write: (data: Uint8Array | string, done?: () => void) => void;
 }
@@ -61,6 +62,7 @@ interface Stream {
   queue: Uint8Array[] | null;
   queuedBytes: number;
   received: number;
+  syncing: boolean;
   token: Uint8Array;
 }
 
@@ -152,6 +154,12 @@ class Feed {
       } else {
         this.enter({ kind: "paused", until: "drained" });
       }
+    }
+  }
+
+  refresh() {
+    if (this.state.kind === "live" && this.state.stream.queue === null) {
+      void this.sync(this.state.stream);
     }
   }
 
@@ -328,6 +336,7 @@ class Feed {
       queue: [],
       queuedBytes: 0,
       received: 0,
+      syncing: false,
     };
 
     return stream;
@@ -339,6 +348,7 @@ class Feed {
     }
 
     if (message.type === "resize") {
+      stream.changed = true;
       this.options.screen.resize(message.cols, message.rows);
     } else if (message.type === "theme") {
       this.options.onTheme(message);
@@ -437,10 +447,22 @@ class Feed {
       this.accept(stream, bytes);
     }
 
+    await this.sync(stream);
+  }
+
+  private async sync(stream: Stream) {
+    if (stream.syncing) {
+      return;
+    }
+
+    stream.syncing = true;
+
     try {
       await this.addHistory(stream, HISTORY_ATTEMPTS);
     } catch (error) {
       console.warn("Rex pane: earlier output could not be read.", error);
+    } finally {
+      stream.syncing = false;
     }
   }
 
@@ -454,7 +476,7 @@ class Feed {
     }
 
     if (!stream.changed) {
-      this.options.screen.write(
+      this.options.screen.replace(
         `${RESET}${HOLD_DRAWING}${content}${RESUME_DRAWING}`
       );
     } else if (attempts > 1) {

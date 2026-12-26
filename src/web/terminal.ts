@@ -8,6 +8,7 @@ import type { Appearance, Theme } from "../shared/appearance.ts";
 import type { ThemeMessage } from "./api.ts";
 import { blinkCursor } from "./blink.ts";
 import { watchTerminal } from "./probe.ts";
+import { onPromptRedraw } from "./prompt.ts";
 import { silenceReplies } from "./replies.ts";
 import { cssColor, toRexTheme } from "./theme.ts";
 
@@ -192,6 +193,16 @@ export const createTerminal = (
 
       xterm.onData(forward);
       xterm.onBinary(forward);
+    },
+    onPromptRedraw: (listener: () => void) => {
+      onPromptRedraw(xterm, listener);
+    },
+    replace: (content: string) => {
+      const { baseY, viewportY } = xterm.buffer.active;
+
+      xterm.write(content, () => {
+        xterm.scrollLines(viewportY - baseY);
+      });
     },
     resize: (columns: number, rows: number) => {
       xterm.resize(columns, rows);

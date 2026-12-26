@@ -271,6 +271,9 @@ export const createPane = ({
     },
     retry: retryLater,
     screen: {
+      replace: (content) => {
+        terminal.replace(content);
+      },
       resize: (columns, rows) => {
         terminal.resize(columns, rows);
       },
@@ -290,6 +293,10 @@ export const createPane = ({
 
       return fromBase64Url(ticket);
     },
+  });
+
+  terminal.onPromptRedraw(() => {
+    feed.refresh();
   });
 
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
