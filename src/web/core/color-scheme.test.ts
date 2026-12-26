@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { Theme } from "../shared/appearance.ts";
-import { themeFor } from "./look.ts";
+import type { Theme } from "../../shared/appearance.ts";
+import { schemeFor, themeFor } from "./color-scheme.ts";
 
 const theme = (scheme: "dark" | "light") =>
   ({
@@ -32,4 +32,15 @@ describe(themeFor, () => {
       expect(themeFor({ scheme, themes }, systemIsDark)?.scheme).toBe(shown);
     }
   );
+});
+
+describe(schemeFor, () => {
+  it.each([
+    { color: "#ffffff", scheme: "light" },
+    { color: "fdf6e3", scheme: "light" },
+    { color: "#1e1e2e", scheme: "dark" },
+    { color: "not a color", scheme: "dark" },
+  ])("treats $color as a $scheme background", ({ color, scheme }) => {
+    expect(schemeFor(color)).toBe(scheme);
+  });
 });

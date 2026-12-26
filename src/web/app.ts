@@ -11,10 +11,11 @@ import {
   processState,
 } from "./api.ts";
 import type { RexWindow, ServerEvent, SessionView } from "./api.ts";
+import { themeFor } from "./core/color-scheme.ts";
 import { find, nextEvent } from "./dom.ts";
 import { placePanes } from "./layout.ts";
 import type { Placement } from "./layout.ts";
-import { loadAppearance, themeFor } from "./look.ts";
+import { loadAppearance } from "./look.ts";
 import { createMemory } from "./memory.ts";
 import { createPane } from "./pane.ts";
 import type { Pane, PaneAction } from "./pane.ts";

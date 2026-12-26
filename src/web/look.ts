@@ -1,5 +1,4 @@
 import { appearanceSchema } from "../shared/appearance.ts";
-import type { Appearance } from "../shared/appearance.ts";
 import { ROUTES } from "../shared/page-protocol.ts";
 import { find } from "./dom.ts";
 
@@ -21,13 +20,4 @@ const reloadOnNewAppearance = async (shown: string) => {
   if (response.ok && (await response.text()) !== shown) {
     location.reload();
   }
-};
-
-export const themeFor = (
-  { scheme, themes }: Pick<Appearance, "scheme" | "themes">,
-  systemIsDark: boolean
-) => {
-  const isDark = scheme === "system" ? systemIsDark : scheme === "dark";
-
-  return isDark ? themes.dark : themes.light;
 };
