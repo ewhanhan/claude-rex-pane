@@ -1,0 +1,292 @@
+# Rex pane remaining issues
+
+Handoff for an agent that has not seen the review chat. This file is the source of truth for what to fix, what to leave alone, and how to show each bug.
+
+## Product
+
+`claude-rex-pane` is a Claude desktop plugin that opens a Rex terminal beside the conversation. `src/mod` starts a page server and shows the pane. `src/server` serves the page. `src/web` is the page: an xterm, a feed of Rex bytes, and a control socket. Generated files are not source: `plugin/server.js`, `plugin/hooks/register.js`, `plugin/page/**`, `bench/build/**`, `plugin/.claude-plugin/types/**`.
+
+Repo: `/Users/ehan/dev/claude-rex-pane`.
+
+## What to trust
+
+- Commit under review: `10e50b89d94cd614c63960ce379897496d55ba4e` (`10e50b8`). `git rev-parse HEAD` was that SHA on 2026-12-26. Run it again. If HEAD moved, re-check every claim against the new tree before editing.
+- The worktree is dirty and was still changing while this file was written. Line numbers below are from the worktree read on 2026-12-26 about 11:32 America/New_York. Re-read the named function if a line does not match.
+- "Still present" means the working tree, not `git show HEAD`. Two bugs are fixed only in the dirty tree. They are listed under "Do not re-file".
+- Three review passes produced this list. A first pass found candidates. A second pass tried to falsify them. A third pass, the same morning, rechecked the survivors. This file then re-read the files that had moved and updated the feed and disconnect notes. Do not treat a claim as proven if the cited function no longer matches the replication.
+
+Run `git status` before editing. At the last status, these paths were dirty or new: `bench/builds.ts`, `bench/run.ts`, `plugin/test/rex-pane.test.ts`, `src/mod/browser.ts`, `src/mod/guard.ts`, `src/mod/register.ts`, `src/mod/server.ts`, `src/server/errors.ts`, `src/server/loopback.ts`, `src/server/server.test.ts`, `src/server/server.ts`, `src/server/sessions.ts`, `src/shared/host.ts`, `src/web/api.ts`, `src/web/app.ts`, `src/web/layout.ts`, `src/web/memory.ts`, `src/web/session.test.ts`, `src/web/session.ts`, `src/web/selection.ts`, `src/web/selection.test.ts`.
+
+## Do not re-file
+
+These were checked and do not hold.
+
+1. A queued reconnect does not navigate while toggle is still starting the server. The retry waits for the same `startServer` and then reads the tab. See `reconnectPage` in `src/mod/browser.ts`.
+2. A failed `tabs_select` after a same-origin navigate does not make the next toggle open another tab. The next lookup matches the origin already on the tab.
+3. History pieces do not copy the growing string once per piece. An eof or empty read returns before the measuring encode. The final piece is not encoded. Building the string with `+` does not keep a per-piece copy of the growing tail.
+4. A throw from the opening `session.new_window` does not leave the pane blank. `show` has already rendered, and `isOpening` is cleared before `addTab`. The empty state can show, and New terminal can try again. See `connect` in `src/web/app.ts`.
+
+These were real on the commit and are already changed in the dirty tree. Do not file them again. Do verify the fix if you touch the same code.
+
+1. Page-server request targets such as `GET ///` and `GET http://[` used to throw from `new URL` with no catch and could exit the process. The worktree uses `URL.canParse` in `readUrl` (`src/server/server.ts`, around line 101) and catches handler errors.
+2. Folders that share their last two segments (`/work/foo/bar` and `/other/foo/bar`) used to share the Rex label `Claude · foo/bar` and reopen one session. The dirty `src/web/session.ts` looks up a remembered session id for the full directory. Do not "fix" the old label path unless that lookup is gone.
+
+## How a fix is done
+
+For each issue below: read the cited function, reproduce the stated input or sequence, change the smallest amount of code that makes that sequence do the right thing, and do not expand into a dropped claim. Prefer a test next to the existing tests when the behavior is pure (`src/web/history.ts`, `src/web/replies.ts`, `src/web/stream.ts`). UI and socket bugs need the sequence in the test name or a comment at the assertion so the next agent can see the input.
+
+---
+
+## 1. History can start mid-character and then skip blob bytes
+
+Still present. `src/web/history.ts` `readHistory`, `byteLength`, `readFrom`.
+
+Root cause: the tail is a byte window (`total - 2MiB`, `HISTORY_BYTES`), but each piece is decoded to a string and the next offset is `byteLength(data)`, the UTF-8 length of that string. An orphan continuation becomes U+FFFD, which encodes to 3 bytes, so the next read skips two real blob bytes.
+
+Replication, from the falsification pass: content `\u001B[H`, id `1`, total `2097160`, blob byte 8 is `0xA9`, CRLF at bytes 9–10, 64-byte UTF-8 pieces, `ABCD` at bytes 72–75. The second read starts at 74. The retained tail is `aaaCD` instead of `aaaABCD`.
+
+Expected: the next offset advances by the number of blob bytes consumed, not by the encoded length of the replacement character.
+
+## 2. A missing cursor-home or CRLF is sliced from indexOf's -1
+
+Still present. `src/web/history.ts` lines 20–24, used at line 49.
+
+`stateBeforeText` does `content.slice(0, content.indexOf("\u001B[H") + 3)`. `fromNextLine` does `text.slice(text.indexOf("\r\n") + 2)`. A missing marker makes `indexOf` return `-1`.
+
+Replication: content `ABCDEFGHIJ` with no cursor-home, total `2097212`, tail `HELLO` with no `\r\n`. Result is `ABELLO`. No cursor-home keeps two characters (`3 + -1`). No CRLF drops the first character of the tail (`2 + -1`).
+
+Expected: a missing cursor-home keeps the whole saved state prefix the caller needs, and a missing CRLF does not drop the first character of the tail.
+
+## 3. A missing total reads the whole blob
+
+Still present. `src/web/history.ts` line 27 (`total = 0`) and lines 44–48.
+
+`start = total - HISTORY_BYTES`. When `total` is 0, `start` is negative, `start <= loaded` is true, and `readFrom(loaded)` continues until `eof` or an empty piece. The 2MiB cap never applies.
+
+Replication: `{ content: "", id: 4 }` and a 2097252-byte blob in 1000000-byte pieces returns all 2097252 bytes, including offset 0.
+
+Expected: a missing `total` still respects the 2MiB window, or refuses to read the blob from offset 0.
+
+## 4. Every marker-free stream chunk allocates a scanner object
+
+Still present. `src/web/stream.ts` `scan`, the `findMarker` miss branch (lines 126–128).
+
+On a miss the parser assigns `state = { kind: "scanning", tail: empty }`. `empty` is one shared zero-length buffer. The object is new every time. A 4MiB stream in 256-byte chunks is `4194304 / 256 = 16384` objects.
+
+Expected: the empty-tail scanning state is reused.
+
+## 5. The local exit line is not in the server transcript
+
+Still present, with the current feed shape. `src/web/feed.ts`.
+
+The client builds the line in `receive` (lines 355–361):
+
+```text
+\r\n\u001B[2m[process exited with code N]\u001B[0m\r\n
+```
+
+That string is never in the server format or history read.
+
+`readScreen` (line 414) assigns `stream.queue = []` before awaiting the snapshot. A banner pushed onto the previous array is dropped. `paint` (line 441) then writes `RESET` plus the server screen.
+
+After `paint` sets `stream.queue = null` (line 443), a later exit is written immediately and sets `stream.changed`. `addHistory` (line 470) sets `changed` back to false, reads server history, and if nothing else arrives calls `screen.replace` with `RESET` plus that history (lines 478–480). The replace does not contain the client line, so a banner written before that replace is erased.
+
+Replication, two windows:
+
+- Same chunk as the first resize, while `paint` is waiting at `ready`: the banner is queued, then `readScreen` replaces the queue, and the snapshot has no exit line.
+- Exit arrives while `queue === null` during `addHistory`, before `changed` is observed: the line is painted, then the quiet history replace clears it.
+
+Expected: the exit line survives the screen snapshot and the history replace, or it is not drawn until it can be kept.
+
+## 6. A short 0x81 welcome throws and leaves the feed connecting
+
+Still present. `src/web/feed.ts` `welcome`, lines 263–284. `WELCOME` is `0x81`. `NONCE_AT` is 24.
+
+If the first byte is `0x81`, the code calls `getBigUint64(24)` with no length check. `Uint8Array.of(0x81)`, or any 1–31 byte frame starting with `0x81`, throws `RangeError`. The `onMessage` path does not catch it. `rejected` stays false. The socket stays open. `enter` never runs, so the feed stays `connecting`. A 32-byte frame continues into `live`.
+
+Expected: a short welcome is rejected or ignored, and the feed retries or surfaces the failure. It does not throw out of the socket listener.
+
+## 7. A failed terminal write drops the failed chunk and keys typed during the send
+
+Still present. `src/web/pane.ts` `createWriter`, lines 66–80.
+
+`flush` copies `buffered` and sets `buffered = ""` before `await send`. Keys typed during the await append to `buffered`. The `catch` sets `buffered = ""` again. The failed chunk is not put back, and the keys typed during the await are erased. Type `a`, then `b` before `com.superlogical.terminal.write` settles. If that call rejects, neither byte is sent.
+
+Expected: the failed chunk is retried, and bytes appended during the await are kept.
+
+## 8. A resize is applied before queued output bytes are parsed
+
+Still present. `src/web/terminal.ts` `resize` (line 207) calls `xterm.resize` immediately. `write` (line 213) only queues. `src/web/feed.ts` `receive` (lines 350–352) calls `screen.resize` in the same turn the parser emits the resize.
+
+One socket chunk can emit output, then a resize frame, then more output, in one synchronous parser pass (`src/web/stream.ts` `scan` emits bytes before the marker, then the frame handler runs). The earlier bytes are parsed at the new width, so wrapping and cursor placement from the old size land in the wrong cells.
+
+`receive` also sets `stream.changed = true` on resize. That does not order the xterm write behind the resize.
+
+Expected: bytes emitted before the resize are parsed at the old size.
+
+## 9. A later theme message drops colors set only by an earlier message
+
+Still present. `src/web/terminal.ts` `themeFrom` (empty string fields are omitted) and `setTheme` (line 210–211):
+
+```ts
+xterm.options.theme = { ...ownTheme, ...themeFrom(message) };
+```
+
+`ownTheme` is the startup theme, not the last applied theme. xterm replaces missing colors from that object.
+
+Replication: `{ type: "theme", background: "#111111" }` then `{ type: "theme", foreground: "#eeeeee" }`. The background returns to the startup color, or to xterm's default when there was no startup theme.
+
+Expected: a partial theme message changes only the fields it carries.
+
+## 10. A question mark consumes a whole OSC color command
+
+Still present. `src/web/replies.ts` line 20. `silenceReplies` is registered after the terminal is constructed (`src/web/terminal.ts` line 119), so its handler runs first.
+
+```ts
+parser.registerOscHandler(command, (data) => data.split(";").includes("?"));
+```
+
+Commands are OSC 4, 10, 11, and 12. Returning true ends xterm's handler chain.
+
+Replication: `ESC ] 10 ; #abcdef ; ? ST`. The payload is `#abcdef;?`. The unsilenced terminal would SET foreground `#abcdef` and REPORT background. With `silenceReplies`, neither happens. An OSC 4 set that shares a command with `?` is dropped the same way.
+
+Expected: a `?` segment suppresses only the query reply. Color sets in the same command still apply.
+
+## 11. A bad Rex control frame throws or leaves the call hanging
+
+Still present. `src/web/rex.ts` `receive` line 80. The message listener (line 116) calls `receive` with no try.
+
+`JSON.parse(text)` throws `SyntaxError` on a non-JSON text frame, out of the socket listener.
+
+A JSON frame that fails `controlMessage` returns at line 82 before `waiting.delete`. The response schema (`src/web/api.ts` line 253) requires `error.message`. This frame fails the schema:
+
+```json
+{"type":"response","id":"1","error":{"code":"nope"}}
+```
+
+The matching `call` stays in `waiting` until `close` (lines 119–124) rejects every pending call.
+
+Expected: a non-JSON frame is ignored or failed without escaping the listener. A response that fails the schema rejects the matching call now.
+
+## 12. Copy-on-select misses a mouseup in the pane margin
+
+Still present. `src/web/terminal.ts` lines 158–163: `mouseup` on the pane body only. `src/web/styles.css` `.pane-body` has `margin: 8px 9px` (around line 235). That margin is outside the node's box, so a release there targets `.pane` and does not reach the listener. xterm ends the drag on `document` `mouseup` and does not clear the selection. Nothing else calls `clipboard.writeText`.
+
+`src/web/selection.ts` holds tab, focus, and zoom state. It does not attach a copy listener.
+
+Expected: a drag that ends in the pane margin still copies the selection.
+
+## 13. The probe keeps one keydown
+
+Still present. `src/web/probe.ts` lines 66–95. `keydown` assigns the single `probe.waiting` slot. A second keydown before `cursorX` changes replaces `at` and `column`. The render that sees a new `cursorX` pushes one latency from the later `timeStamp` and clears the slot.
+
+Expected: two keys before the cursor moves record two samples, or the first key is not overwritten.
+
+## 14. A bad page-server greeting leaks the child
+
+Still present in the dirty `src/mod/server.ts`.
+
+`process.close` runs only when the first read is not stdout text (lines 80–85). After that guard:
+
+- Non-JSON stdout throws at `JSON.parse` (line 88) before `process.close`. The child keeps running.
+- `{"url":"not-a-url"}` parses, `reportExitUnlessUnloaded` starts (line 103), then `new URL` throws (line 105). The child was not closed. A later exit runs `onExit`, which sets `pane.server` to null (`src/mod/register.ts`, the `startServer` callback).
+
+Expected: any failure before a valid origin closes the child, and the exit watcher is not armed until the URL is valid.
+
+## 15. A non-stdout first read replaces the child's error
+
+Still present. `src/mod/server.ts` lines 80–85.
+
+Any first piece that is not stdout text, including stderr and a warning written before the greeting, closes the child and throws the fixed string `The page server did not start. Run `pnpm build` in the mod's folder.` The piece's text is never the error.
+
+Expected: the child's own text is the error when it wrote one. Startup keeps reading until the greeting or the process exits, instead of treating the first non-stdout chunk as fatal.
+
+## 16. A failed session lookup is an unhandled rejection
+
+Still present. `src/web/session.ts` lines 72–83.
+
+`release` awaits the in-flight lookup in `try/finally` and does not catch. `void release(finding)` is a second consumer. The caller can catch `finding`. The floating `release` promise still rejects if `session.list` or `session.create` rejects.
+
+Expected: `release` catches the lookup failure. Clearing `finding` in `finally` stays.
+
+## 17. A throw before the first attach leaves the pane blank
+
+Still present. `src/web/app.ts`.
+
+`isOpening` starts true (line 181). `ui.empty.hidden` is `window !== undefined || isOpening` (line 444). `connect` (line 523) awaits `findSession` and `session.attach` before `show`. A throw there never calls `render`, never clears `isOpening`, and `inSession` (line 183) does nothing without a view. `onWelcome` does not schedule another `connect` unless the socket welcomes again.
+
+This is not the opening `addTab` / `session.new_window` throw. That runs only after `isOpening` is set false (lines 536–540). Do not file that path.
+
+Expected: a failure before `show` renders the empty state and leaves a way to retry.
+
+## 18. Split, new tab, and close are dropped while Rex is disconnected
+
+Still present for those three actions. Narrowed on 2026-12-26. Zoom and focus are not this bug.
+
+`src/web/rex.ts` `call` (lines 139–141) throws `RexError` code `disconnected` before sending when `welcomed` is false. `report` (`src/web/app.ts` lines 135–138) ignores that code. Nothing stores the RPC. The next welcome only runs `connect`. The status text changes. The buttons stay enabled.
+
+Actions that still go through `call`:
+
+- Split: `split` → `inSession` → `session.new_split` (around line 201).
+- New tab: `newTerminal` / `addTab` → `session.new_window` (around line 510). Tab close uses `session.close_window` (around line 277).
+- Close pane: `runPaneAction` `closePane` → `block.close` (around line 326).
+
+Zoom and focus do not call Rex. `toggleZoom` (line 230) and pane `onFocus` (line 365) update `selection` and render locally. Do not file them as dropped RPCs.
+
+Expected: split, new tab, and close during a disconnect are retried on the next welcome, or the buttons are inert and the user is told. Zoom and focus can stay local.
+
+## 19. The status badge covers Close, Zoom, and Split
+
+Still present. `src/web/styles.css` `.pane-status` lines 250–258. The badge is a later sibling in `src/web/index.html` (the status element after the header actions). `top: 4px; right: 8px; z-index: 10`. The header's right padding is 8px. The header does not put the buttons above that z-index. There is no `pointer-events: none`.
+
+"Connecting…" is about 92px wide and covers Close, Zoom, and Split. "Closed" is about 54px wide and covers Close, Zoom, and the trailing edge of Split. Those clicks hit the badge.
+
+Expected: the badge does not take hits meant for the header buttons.
+
+## 20. A pane under 168px clips Close and Zoom
+
+Still present. `src/web/styles.css`.
+
+`.pane` is `overflow: hidden` (line 167). `.pane-header` does not wrap. `.pane-title` can shrink to 0 (`min-width: 0`, `flex: 1`). `button` has `min-width: 24px` (line 43).
+
+Minimum row, measured from the current CSS: 16px icon + two 6px gaps + five 24px buttons + 18px padding (10px left, 8px right) + 2px border = 168px. Below that, Close and Zoom are clipped and not clickable.
+
+Expected: the trailing controls stay reachable, by shrinking, scrolling, or overlaying, without clipping the close and zoom buttons.
+
+## 21. Bar and underline cursors never blink
+
+Still present. `src/web/styles.css` lines 279–286.
+
+`.xterm-cursor.xterm-cursor-blink` has `animation: none !important`, which stops xterm's blink. `.cursor-hidden` only sets `background-color: transparent` and `color: inherit`. xterm draws the bar with `box-shadow` and the underline with `border-bottom` on that same element. Those paints stay visible through both blink phases.
+
+Expected: bar and underline cursors blink, or the hidden phase clears the paint those styles use.
+
+## 22. Every applied session view renders all panes twice
+
+Still present. `src/web/app.ts` `show` (line 497) calls `render`. `lookUpPrograms` (line 486) calls `render` again after `Promise.allSettled`, including when `unknown` is empty and no title was fetched.
+
+Expected: the second render runs only when a title changed.
+
+## 23. Closed terminals stay in the title map
+
+Still present. `src/web/app.ts` `renderPanes` (line 404) calls `pane.dispose` and `panes.delete`. It does not delete `titles`. The writers are `titles.set` in `lookUpPrograms` (line 483) and the process-changed handler (line 634).
+
+Expected: a block id that is gone is removed from `titles`.
+
+## 24. The long-history bench reports time-to-prompt
+
+Still present. `bench/run.ts` `openLongHistory` (lines 165–171) returns `drawn` from `open`, then sleeps `2 * SETTLE_MS`, then `checkText`. `open` resolves when `rexProbe.drawn` is set (`bench/run.ts` around line 71).
+
+`src/web/probe.ts` sets `drawn` when the last lines match a prompt (the `PROMPT` test, around line 82). `src/web/feed.ts` `preview` (line 409) and `paint` (line 441) write the live screen before `addHistory` (line 461) reads and replaces scrollback.
+
+A passing run reports time-to-prompt. The history read and the scrollback write are outside the sample. The 5000-line check can still pass after the sleep.
+
+Expected: the sample includes the history load, or the metric is named time-to-prompt.
+
+---
+
+## Order if you fix more than one
+
+The feed, the writer, and the resize bug all touch the path from a socket chunk to xterm. Fix the queue-replacement exit line (issue 5) and the resize-before-parse order (issue 8) in that order, and re-check both sequences after each change. History issues 1–3 are one function. CSS issues 19–21 are independent.
+
+Do not revert the dirty-tree fixes in "Do not re-file" while fixing the page server or session lookup.

@@ -1,0 +1,131 @@
+# Architecture
+
+This document says what each part of the repo does, and what it must not know about. Read it before you add a file or an import.
+
+Some rules describe the agreed design, not the current code. [Where the code doesn't match yet](#where-the-code-doesnt-match-yet) lists the known gaps.
+
+## Three programs
+
+The plugin is three programs that run in three places.
+
+| Program | Source | Runs in | Built to |
+| --- | --- | --- | --- |
+| The mod | `src/mod` | The Claude desktop app | `plugin/hooks/register.js` |
+| The page server | `src/server` | A Node process on this Mac | `plugin/server.js` |
+| The page | `src/web` | A tab in Claude's Browser pane | `plugin/page` |
+
+Two more folders support them:
+
+- `src/shared` holds only what crosses from one program to another.
+- `bench` measures a built page against the real Rex app.
+
+The programs start in this order:
+
+1. You run `/rex-pane`. The mod starts the page server if it isn't running.
+2. The page server prints one line of JSON with its address. The address contains a secret token.
+3. The mod adds the folder and a label to the address, then opens it in the Browser pane.
+4. The page opens one control socket, and one data socket for each terminal that it shows. All of them go to the page server.
+5. The page server checks the path, the token, and the `Origin` header, then forwards the socket to Rex.
+
+## What each program must not know
+
+**The mod knows nothing about Node or the browser.** It reaches the outside world only through the `$` engine that Claude passes in.
+
+**The page server knows nothing about Rex's messages.** It checks who is connecting, then copies bytes in both directions. It never reads a frame.
+
+**The page knows nothing about where Rex is.** It talks only to the page server.
+
+**`src/shared` knows nothing about Node or the browser.** All three programs load code from it.
+
+The type configs enforce part of this. Each folder has its own `tsconfig.json`:
+
+| Folder       | Browser types | Node types |
+| ------------ | ------------- | ---------- |
+| `src/mod`    | No            | No         |
+| `src/server` | No            | Yes        |
+| `src/shared` | No            | No         |
+| `src/web`    | Yes           | No         |
+| `bench`      | Yes           | Yes        |
+
+Keep `bench` and `src/server` in separate configs. `bench` loads the types of xterm.js, and those load the browser types for every file in the same config.
+
+## Rules for behavior
+
+- The pane keeps its own current tab, focus, and zoom. It never changes Rex's, because that would also move the user's Rex app.
+- A hidden page never creates a Rex session. Otherwise every folder opened in Claude would get one.
+- The mod opens or closes the pane only for `/rex-pane`. It may reload a tab that is already open, when the page server has a new address.
+- Claude's Browser tools must not touch the Rex tab, because they could type into the user's shell. `src/mod/guard.ts` refuses those calls. The mod also refuses a call when that check fails.
+- The page server never passes the token, cookies, or the `Origin` header on to Rex.
+
+## Boundaries that other code depends on
+
+Change these with care, because something outside the program relies on each one.
+
+- **Rex's protocol.** Rex owns it. `src/web/api.ts` describes its messages, and `src/web/rex.ts` names the API revision. `src/web/feed.ts` and `src/web/stream.ts` know the layout of the data socket's bytes.
+- **The agreements between the three programs.** These are the greeting line, the fields in the page's address, `/session`, and `/appearance.json`. The programs ship together, so one change can update every side.
+- **The remembered sessions.** The page server writes one `.session` file for each folder. The file's name is the SHA-256 hash of the folder's path, and its content is the session's ID. These files outlive a release, so a new version must still read the old ones.
+
+Nothing else is a boundary. In particular, `PluginState["rex-pane"]` in `plugin/types` is the mod's own note about its open tab. Only `src/mod/browser.ts` reads it.
+
+## Folders inside the page
+
+The page is moving to four folders. None of them exists yet.
+
+| Folder | Holds | Must not import |
+| --- | --- | --- |
+| `core` | The state, the events that change it, and what to show | The DOM, xterm.js, zod, or anything from `rex`, `terminal`, or `ui` |
+| `rex` | Rex's protocol, the sockets, and the terminal feed | `terminal` or `ui` |
+| `terminal` | Everything that uses xterm.js | `rex` or `ui` |
+| `ui` | Tabs, pane frames, notices, and shortcuts | `rex` |
+
+`app.ts` stays the entry. It creates the parts, connects them, and runs their effects.
+
+Three rules explain the split:
+
+- `core` gets all of its input as plain data and does no I/O. You can then test it without a browser.
+- `rex` converts Rex's types to the types in `core`. A change to Rex's protocol should stop there.
+- A read never changes state. Only an event does.
+
+## Agreed file names
+
+These are the names to use when a file moves or splits. A name under "New" joins the files that are already in that folder.
+
+| Folder | Files |
+| --- | --- |
+| `src/web/core` | `state.ts`, `selection.ts`, `layout.ts`, `title.ts`, `session-finder.ts`, `color-scheme.ts` |
+| `src/web/rex` | `protocol.ts`, `from-protocol.ts`, `client.ts`, `errors.ts`, `handshake.ts`, `feed.ts`, `stream.ts`, `history.ts`, `input-queue.ts` |
+| `src/web/terminal` | `terminal.ts`, `xterm-theme.ts`, `blink.ts`, `prompt.ts`, `replies.ts`, `probe.ts` |
+| `src/web/ui` | `tabs.ts`, `pane.ts`, `notice.ts`, `shortcuts.ts`, `page-theme.ts`, `retry.ts`, `dom.ts` |
+| `src/web` | `app.ts`, `page-server-client.ts` |
+| `src/server` | New: `routes.ts`, `proxy.ts`, `rex-settings.ts` |
+| `src/shared` | New: `page-protocol.ts`, `rex-socket.ts` |
+
+Keep the names `app.ts`, `server.ts`, and `register.ts` for the entries. The build and launch paths depend on them.
+
+## Broken input is normal
+
+- A socket can cut a message at any byte. The stream parser keeps the unfinished part for the next chunk.
+- Claude's tools can add prose after their JSON. `src/mod/panes.ts` reads only the JSON part.
+- Rex can leave out most fields. The schemas in `src/web/api.ts` mark those fields as optional.
+- Rex's settings can be missing or unknown. `src/server/appearance.ts` has a default for each one.
+
+Never let an error escape from a socket listener. Nothing above it can catch the error.
+
+After an `await` in the feed, check that the connection is still the current one. Drop the result if it isn't.
+
+## Where the code doesn't match yet
+
+Remove an entry when you fix it.
+
+- `src/web/app.ts` holds the state, decides what to show, edits the DOM, and calls Rex.
+- `layout.ts`, `selection.ts`, `session.ts`, `title.ts`, `terminal.ts`, and `app.ts` in `src/web` use Rex's types directly.
+- `src/web/pane.ts` builds a pane's frame, opens its data socket, and calls Rex.
+- `src/web/feed.ts` imports `RexError` from `src/web/rex.ts`, which also opens the control socket.
+- A call to `activeWindow` in `src/web/app.ts` can change the current tab, the focus order, and the zoom.
+- The greeting's schema has separate copies in `src/mod/server.ts`, `bench/builds.ts`, and `src/server/server.test.ts`.
+- The path of Rex's socket has separate copies in `src/mod/server.ts` and `src/server/server.ts`.
+- `src/web/stream.ts` drops a malformed message and reports nothing.
+- `src/web/rex.ts` throws from its socket listener when a message isn't JSON. `src/web/feed.ts` does the same when a welcome is too short.
+- In `src/server/appearance.ts`, one theme that can't be read discards all of them.
+- `src/server/server.test.ts` starts the real page server, which reads the Rex settings of whoever runs the test.
+- No lint rule checks the imports between the page's folders. Add one when `core` exists.
