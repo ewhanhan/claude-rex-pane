@@ -166,7 +166,7 @@ The message listener calls `receive` with no try.
 A JSON frame that fails `controlMessage` returns at line 82 before `waiting.delete`. The response schema (`src/web/api.ts` line 253) requires `error.message`. This frame fails the schema:
 
 ```json
-{"type":"response","id":"1","error":{"code":"nope"}}
+{ "type": "response", "id": "1", "error": { "code": "nope" } }
 ```
 
 The matching `call` stays in `waiting` until `close` (lines 119–124) rejects every pending call.

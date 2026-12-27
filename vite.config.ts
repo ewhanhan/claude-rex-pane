@@ -22,6 +22,16 @@ const bundle = {
   platform: "node",
 } as const;
 
+const unsafeHtml = [
+  "innerHTML",
+  "outerHTML",
+  "insertAdjacentHTML",
+  "setHTMLUnsafe",
+].map((property) => ({
+  message: "Build elements, or set textContent.",
+  property,
+}));
+
 export default defineConfig({
   root: "src/web",
   build: { outDir: "../../plugin/page", emptyOutDir: true, target: "esnext" },
@@ -34,10 +44,61 @@ export default defineConfig({
     env: { browser: true, node: true },
     ignorePatterns: [...core.ignorePatterns, ...generated],
     options: { typeAware: true, typeCheck: true },
+    categories: {
+      correctness: "error",
+      nursery: "error",
+      pedantic: "error",
+      perf: "error",
+      restriction: "error",
+      style: "error",
+      suspicious: "error",
+    },
+    rules: {
+      "no-restricted-properties": ["error", ...unsafeHtml],
+      "no-undef": "off",
+      "node/no-sync": "error",
+    },
     overrides: [
+      {
+        files: ["src/web/feed.ts"],
+        rules: { "typescript/no-unnecessary-condition": "off" },
+      },
+      {
+        files: ["src/{mod,server,shared,web}/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "**/bench/**",
+                    "**/mod/**",
+                    "**/server/**",
+                    "**/web/**",
+                  ],
+                  message: "The programs share code only through src/shared.",
+                },
+              ],
+            },
+          ],
+        },
+      },
       {
         files: ["src/web/core/**"],
         rules: {
+          "no-restricted-globals": [
+            "error",
+            { message: "Pass the time in.", name: "Date" },
+          ],
+          "no-restricted-properties": [
+            "error",
+            {
+              message: "Pass the value in.",
+              object: "Math",
+              property: "random",
+            },
+          ],
           "no-restricted-imports": [
             "error",
             {

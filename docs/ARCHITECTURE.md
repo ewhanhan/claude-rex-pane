@@ -48,6 +48,8 @@ The type configs enforce part of this. Each folder has its own `tsconfig.json`:
 | `src/web/core` | No            | No         |
 | `bench`        | Yes           | Yes        |
 
+A lint rule stops the mod, the page server, the page, and `src/shared` from importing `bench` or another program. They share code only through `src/shared`.
+
 Keep `bench` and `src/server` in separate configs. `bench` loads the types of xterm.js, and those load the browser types for every file in the same config.
 
 ## Rules for behavior
@@ -90,7 +92,7 @@ Three rules explain the split:
 - `rex` converts Rex's types to the types in `core`. A change to Rex's protocol should stop there.
 - A read never changes state. Only an event does.
 
-The lint rules in `vite.config.ts` check the imports of `core` and `rex`. Rex calls a tab a window. The page says tab everywhere except in its calls to Rex.
+The lint rules in `vite.config.ts` check the imports of `core` and `rex`. They also keep the clock and random numbers out of `core`. Rex calls a tab a window. The page says tab everywhere except in its calls to Rex.
 
 ## Agreed file names
 
@@ -117,7 +119,7 @@ Keep the names `app.ts`, `server.ts`, and `register.ts` for the entries. The bui
 
 Never let an error escape from a socket listener. Nothing above it can catch the error.
 
-After an `await` in the feed, check that the connection is still the current one. Drop the result if it isn't.
+After an `await` in the feed, check that the connection is still the current one. Drop the result if it isn't. The lint rule `typescript/no-unnecessary-condition` is off for `src/web/feed.ts`, because it doesn't see that a value can change during an `await`. It reports such a check as pointless.
 
 ## Where the code doesn't match yet
 

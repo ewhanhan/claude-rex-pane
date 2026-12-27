@@ -402,7 +402,7 @@ class Feed {
 
   private async paint(stream: Stream) {
     await this.options.ready();
-    let content = UNAVAILABLE;
+    let content: string;
 
     try {
       content = await this.readScreen(stream, SCREEN_ATTEMPTS);
