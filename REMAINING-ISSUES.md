@@ -341,7 +341,7 @@ Fixed on 2026-12-26 in `vite.config.ts`. When a wrapped line wraps again at anot
 - It copies the text of every combined character to the right of the start, and not only of the cells it was asked to copy.
 - When it moves text within a row, it reads some of it after it was overwritten.
 
-xterm.js has fixed this since, but 6.1 is still a beta. `xtermResizeFix` corrects the function when the page is built. If the code in xterm.js no longer matches, the build stops. Remove the fix when you update to 6.1. A pnpm patch would do the same, but the function is in a line of 136,000 characters, so nobody could review it.
+xterm.js has fixed this since, but 6.1 is still a beta. `xtermFixes` corrects the function when the page is built. If the code in xterm.js no longer matches, the build stops. Remove the fix when you update to 6.1. A pnpm patch would do the same, but the function is in a line of 136,000 characters, so nobody could review it.
 
 You could only see it while a program was running. At a shell prompt, the pane copies the screen from Rex after a resize. In random series of four resizes, with one special character in ten, 133 of 2,000 ended with wrong text before the fix, and none after it.
 
@@ -369,6 +369,14 @@ Fixed on 2026-12-27 in `src/web/replies.ts`, `src/web/terminal.ts`, and `src/web
 - A program that asks for focus changes (mode 1004) never learned that the pane lost the focus, and learned that it got it only after a click. It also got false reports when the page opened or when the program turned the mode on, because xterm.js answers that at once.
 
 `onTyped` now uses the event `onUserInput` inside xterm.js, which fires only for what the person does. xterm.js issue 6376 asks for a public way. The pane tells Rex about the focus with `block.event`. Rex remembers the state and sends a report only when it changes.
+
+## 32. nvim has wrong colors
+
+Fixed on 2026-12-27 in `vite.config.ts`. nvim sends a color as `38:2:224:226:234`, because the terminal type `xterm-rex` says so. Rex reads the three numbers as red, green, and blue. xterm.js takes the first one for a color space and skips it, so light gray became yellow (`226, 234, 0`). The form with semicolons and the form with an empty color space (`38:2::224:226:234`) were right.
+
+xterm.js follows the standard here and won't change it (issue 5792). `xtermFixes` corrects the condition in `_extractColor` when the page is built: with exactly three numbers, none of them is a color space. Unlike the fix for issue 28, this one stays after an update to 6.1.
+
+Checked with real Rex: all 731 characters of a file in nvim had a wrong color before. After the fix, all of them match Rex except the one under the cursor, which has the color of the cursor. Some incomplete codes, such as `38:2:10:20`, still differ. Rex ignores them, and xterm.js fills in zeros.
 
 ---
 

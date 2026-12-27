@@ -34,24 +34,39 @@ const unsafeHtml = [
   property,
 }));
 
-const copyAnyText =
-  "let l=Object.keys(t._combined);for(let a=0;a<l.length;a++){let u=parseInt(l[a],10);u>=e&&(this._combined[u-e+i]=t._combined[u])}";
+const xtermFixes = [
+  {
+    fixed:
+      "for(let[a,u]of Object.entries(t._combined))+a>=e&&+a<e+r&&(this._combined[+a-e+i]=u)",
+    issue: 28,
+    shipped:
+      "let l=Object.keys(t._combined);for(let a=0;a<l.length;a++){let u=parseInt(l[a],10);u>=e&&(this._combined[u-e+i]=t._combined[u])}",
+  },
+  {
+    fixed: "do(n[1]===5||n[1]===2&&l+a.length===4)&&(o=1),",
+    issue: 32,
+    shipped: "do n[1]===5&&(o=1),",
+  },
+];
 
-const copyOwnText =
-  "for(let[a,u]of Object.entries(t._combined))+a>=e&&+a<e+r&&(this._combined[+a-e+i]=u)";
-
-const xtermResizeFix = {
-  name: "xterm-resize-fix",
+const xtermFix = {
+  name: "xterm-fix",
   transform: {
     filter: { id: /@xterm\/xterm\/lib\/xterm\.mjs$/u },
-    handler: (code: string) => {
-      if (!code.includes(copyAnyText)) {
-        throw new Error(
-          "xterm.js changed. See issue 28 in REMAINING-ISSUES.md to check if this fix is still needed."
-        );
+    handler: (shippedCode: string) => {
+      let code = shippedCode;
+
+      for (const { fixed, issue, shipped } of xtermFixes) {
+        if (!code.includes(shipped)) {
+          throw new Error(
+            `xterm.js changed. See issue ${issue} in REMAINING-ISSUES.md to check if its fix is still needed.`
+          );
+        }
+
+        code = code.replace(shipped, fixed);
       }
 
-      return { code: code.replace(copyAnyText, copyOwnText), map: null };
+      return { code, map: null };
     },
   },
 };
@@ -59,7 +74,7 @@ const xtermResizeFix = {
 export default defineConfig({
   root: "src/web",
   build: { outDir: "../../plugin/page", emptyOutDir: true, target: "esnext" },
-  plugins: [xtermResizeFix],
+  plugins: [xtermFix],
   pack: [
     { ...bundle, entry: ["src/mod/register.ts"], outDir: "plugin/hooks" },
     { ...bundle, entry: ["src/server/server.ts"], outDir: "plugin" },
