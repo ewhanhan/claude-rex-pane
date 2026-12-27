@@ -11,6 +11,7 @@ import { cssColor } from "./core/color-scheme.ts";
 import { watchTerminal } from "./probe.ts";
 import { onPromptRedraw } from "./prompt.ts";
 import { silenceReplies } from "./replies.ts";
+import { createResize } from "./resize.ts";
 import { toRexTheme } from "./theme.ts";
 
 const INPUT_WINDOW_MS = 100;
@@ -205,8 +206,10 @@ export const createTerminal = (
   );
   xterm.open(container);
   const stopBlinking = blinkCursor(container);
+  const { inOrder, resize } = createResize(xterm);
 
   return {
+    resize,
     dispose: () => {
       stopBlinking();
       xterm.dispose();
@@ -246,20 +249,21 @@ export const createTerminal = (
       onPromptRedraw(xterm, listener);
     },
     replace: (content: string) => {
-      const { baseY, viewportY } = xterm.buffer.active;
+      inOrder(() => {
+        const { baseY, viewportY } = xterm.buffer.active;
 
-      xterm.write(content, () => {
-        xterm.scrollLines(viewportY - baseY);
+        xterm.write(content, () => {
+          xterm.scrollLines(viewportY - baseY);
+        });
       });
-    },
-    resize: (columns: number, rows: number) => {
-      xterm.resize(columns, rows);
     },
     setTheme: (message: ThemeMessage) => {
       xterm.options.theme = { ...ownTheme, ...themeFrom(message) };
     },
     write: (data: Uint8Array | string, done?: () => void) => {
-      xterm.write(data, done);
+      inOrder(() => {
+        xterm.write(data, done);
+      });
     },
   };
 };

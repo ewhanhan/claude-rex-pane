@@ -119,9 +119,13 @@ Expected: the failed chunk is retried, and bytes appended during the await are k
 
 ## 8. A resize is applied before queued output bytes are parsed
 
-The damage is fixed on 2026-12-26, but it had another cause. By default, xterm.js doesn't wrap the cursor's line when the terminal gets narrower, and cuts it off instead. Rex wraps it. `reflowCursorLine: true` in `src/web/terminal.ts` makes the pane do the same. Without it, each narrowing damaged one line of a running program, and text typed into a program without prompt marks was lost. With it, no line differed from Rex in six runs of 6 resizes each. Python's own prompt still differs after a resize, as it did before.
+Fixed on 2026-12-26 in `src/web/resize.ts` and `src/web/terminal.ts`. Three things were wrong:
 
-The order that this entry describes is left as it is. No output was ever waiting at a resize in real Rex, even with about 50 MB of output during 7 resizes. xterm.js 6.1, which is a beta as of 2026-12-26, empties its queue before it resizes. The rest of this entry describes that order.
+- By default, xterm.js cuts off the cursor's line when the terminal gets narrower. Rex wraps it. `reflowCursorLine: true` makes the pane do the same.
+- With that option, xterm.js still leaves the cursor in its old column, so the next text landed in the wrong place. Its maintainers leave this to the program that uses it ([xterm.js issue 5295](https://github.com/xtermjs/xterm.js/issues/5295)). `createResize` moves the cursor along with its text, like tmux does.
+- A resize now waits for the output before it, and output after it waits until the cursor has moved. xterm.js 6.1, a beta as of 2026-12-26, also empties its queue before a resize.
+
+Checked with real Rex, and with 6000 random series of resizes: 4354 of them ended with damaged text before the fix, and none after it. The text that Python's own prompt leaves above itself after widening still differs from Rex, as it did before. The rest of this entry describes the old code.
 
 `src/web/terminal.ts` `resize` (line 207) calls `xterm.resize` immediately. `write` (line 213) only queues. `src/web/feed.ts` `receive` (lines 350–352) calls `screen.resize` in the same turn the parser emits the resize.
 
