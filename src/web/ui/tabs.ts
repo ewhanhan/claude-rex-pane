@@ -1,3 +1,4 @@
+import type { Direction } from "../core/state.ts";
 import type { View } from "../core/view.ts";
 import { find } from "./dom.ts";
 
@@ -5,7 +6,7 @@ interface TabsOptions {
   readonly onClose: (tabId: string) => void;
   readonly onNew: () => void;
   readonly onSelect: (tabId: string) => void;
-  readonly onSplit: (direction: "horizontal" | "vertical") => void;
+  readonly onSplit: (direction: Direction) => void;
   readonly panesHaveHeaders: boolean;
 }
 

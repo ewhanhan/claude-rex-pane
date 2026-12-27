@@ -1,12 +1,12 @@
 import { ROUTES } from "../shared/page-protocol.ts";
 import type { AddressField } from "../shared/page-protocol.ts";
 import { reloadOnNewAddress, takeAddress } from "./address.ts";
-import { newSession, shellLayout } from "./api.ts";
+import { coalesce } from "./core/coalesce.ts";
 import { blocksIn, focusedBlock } from "./core/layout.ts";
 import { currentTab } from "./core/selection.ts";
 import { createSessionFinder } from "./core/session-finder.ts";
 import { START } from "./core/state.ts";
-import type { Session } from "./core/state.ts";
+import type { Direction, Session } from "./core/state.ts";
 import { update } from "./core/update.ts";
 import type { StateEvent } from "./core/update.ts";
 import { viewOf } from "./core/view.ts";
@@ -17,8 +17,9 @@ import type { PaneAction } from "./pane.ts";
 import { createAttachment } from "./rex/attachment.ts";
 import { createRex, openControlSocket } from "./rex/client.ts";
 import type { ConnectionStatus } from "./rex/client.ts";
+import { createCommands } from "./rex/commands.ts";
 import { RexError } from "./rex/errors.ts";
-import { eventFrom, processFrom, sessionFrom } from "./rex/from-protocol.ts";
+import { eventFrom } from "./rex/from-protocol.ts";
 import type { RexEvent } from "./rex/from-protocol.ts";
 import { nextEvent } from "./ui/dom.ts";
 import { createNotices } from "./ui/notice.ts";
@@ -103,7 +104,7 @@ const rex = createRex({
   retry: retryLater,
 });
 
-const { call } = rex;
+const commands = createCommands({ call: rex.call, cwd, label });
 const isSeen = () => document.visibilityState === "visible";
 
 const untilSeen = async (): Promise<void> => {
@@ -117,16 +118,8 @@ const memory = createMemory(cwd, token);
 
 const findSession = createSessionFinder({
   untilSeen,
-  create: async (key) => {
-    const made = await call("session.create", newSession({ cwd, key, label }));
-
-    return made.session_id;
-  },
-  list: async () => {
-    const { sessions } = await call("session.list", {});
-
-    return sessions?.map((each) => each.session_id) ?? [];
-  },
+  create: commands.createSession,
+  list: commands.listSessions,
   memory: {
     ...memory,
     remember: async (id) => {
@@ -167,24 +160,15 @@ const applyAndFollow = (event: StateEvent) => {
   return isChanged;
 };
 
-const split = (direction: "horizontal" | "vertical", blockId?: string) => {
+const split = (direction: Direction, blockId?: string) => {
   const tab = activeTab();
-  const anchor = blockId ?? (tab && focusedBlock(tab));
+  const anchorId = blockId ?? (tab && focusedBlock(tab));
 
   inSession(async (sessionId) => {
-    const { block_ids: added } = await call("session.new_split", {
-      direction,
-      focus: false,
-      layout: shellLayout(cwd),
-      session_id: sessionId,
-      side: "after",
-      ...(anchor !== null && { anchor_id: anchor }),
-    });
+    const added = await commands.split({ anchorId, direction, sessionId });
 
-    const [first] = added ?? [];
-
-    if (first !== undefined) {
-      applyAndFollow({ blockId: first, kind: "blockFocused" });
+    if (added !== null) {
+      applyAndFollow({ blockId: added, kind: "blockFocused" });
     }
   });
 };
@@ -218,26 +202,12 @@ const SHORTCUT_RUNNERS: Record<ShortcutAction, () => void> = {
   },
 };
 
-const closeTab = (tabId: string) => {
-  inSession(
-    async (sessionId) =>
-      await call("session.close_window", {
-        session_id: sessionId,
-        window_id: tabId,
-      })
-  );
-};
-
 const runPaneAction = (action: PaneAction, blockId: string) => {
   const runners: Record<PaneAction, () => void> = {
     closePane: () => {
-      inSession(
-        async (sessionId) =>
-          await call("block.close", {
-            block_id: blockId,
-            session_id: sessionId,
-          })
-      );
+      inSession(async (sessionId) => {
+        await commands.closeBlock(sessionId, blockId);
+      });
     },
     newTab: newTerminal,
     splitDown: () => {
@@ -271,13 +241,8 @@ const lookUpPrograms = (sessionId: string) => {
 
   for (const blockId of unknown) {
     void act(async () => {
-      const answer = await call("com.superlogical.terminal.process", {
-        args: {},
-        block_id: blockId,
-        session_id: sessionId,
-      });
-
-      apply({ blockId, kind: "programRead", process: processFrom(answer) });
+      const process = await commands.readProgram(sessionId, blockId);
+      apply({ blockId, process, kind: "programRead" });
     }, tellUnlessFromRex);
   }
 };
@@ -289,13 +254,9 @@ const show = (session: Session) => {
 };
 
 const addTab = async (sessionId: string) => {
-  const { window_id: added } = await call("session.new_window", {
-    focus: false,
-    layout: shellLayout(cwd),
-    session_id: sessionId,
-  });
+  const added = await commands.addTab(sessionId);
 
-  if (added !== undefined && added !== null) {
+  if (added !== null) {
     applyAndFollow({ kind: "tabSelected", tabId: added });
   }
 };
@@ -307,8 +268,7 @@ const attach = async () => {
     apply({ kind: "sessionLost" });
   }
 
-  const { view } = await call("session.attach", { session_id: sessionId });
-  const attached = sessionFrom(view);
+  const attached = await commands.attach(sessionId);
   const { isOpening } = state;
   show(attached);
 
@@ -341,65 +301,34 @@ const newTerminal = () => {
   }, tell);
 };
 
-let refreshing = false;
-let stale = false;
-
-const fetchView = async () => {
-  const { session } = state;
-
-  if (!stale || session === null) {
-    refreshing = false;
-
-    return;
-  }
-
-  stale = false;
-
-  try {
-    const view = await call("session.view", { session_id: session.id });
-    show(sessionFrom(view));
-  } catch (error) {
-    if (!(error instanceof Error)) {
-      throw error;
-    }
-
-    if (error instanceof RexError && error.code === "session_not_found") {
-      apply({ kind: "sessionLost" });
-    } else {
-      report(error);
-    }
-  }
-
-  await fetchView();
-};
-
-const refresh = () => {
-  stale = true;
-
-  if (!refreshing) {
-    refreshing = true;
-    void fetchView();
+const loseOrReport = (error: Error) => {
+  if (error instanceof RexError && error.code === "session_not_found") {
+    apply({ kind: "sessionLost" });
+  } else {
+    report(error);
   }
 };
+
+const refresh = coalesce(async () => {
+  await act(async () => {
+    if (state.session !== null) {
+      show(await commands.readSession(state.session.id));
+    }
+  }, loseOrReport);
+});
 
 const perform = async ({
   callId,
   url,
 }: Extract<RexEvent, { kind: "request" }>) => {
   if (url === null) {
-    await call("client.reply", {
-      call_id: callId,
-      error: {
-        code: "not_supported",
-        message: "This pane only opens http and https links",
-      },
-    });
+    await commands.refuseRequest(callId);
 
     return;
   }
 
   notices.offerLink(url);
-  await call("client.reply", { call_id: callId, result: null });
+  await commands.finishRequest(callId);
 };
 
 const handleEvent = (event: RexEvent) => {
@@ -428,7 +357,11 @@ listenForShortcuts((action) => {
 });
 
 const tabs = createTabs({
-  onClose: closeTab,
+  onClose: (tabId) => {
+    inSession(async (sessionId) => {
+      await commands.closeTab(sessionId, tabId);
+    });
+  },
   onNew: newTerminal,
   onSelect: (tabId) => {
     applyAndFollow({ tabId, kind: "tabSelected" });
@@ -441,9 +374,9 @@ const panes = createPanes({
   create: ({ blockId, sessionId }) =>
     createPane({
       blockId,
-      call,
       look,
       sessionId,
+      call: rex.call,
       canWrite: () => attachment.isAttached() && rex.isConnected(),
       dataUrl: socketUrl(ROUTES.data),
       onAction: (action) => {

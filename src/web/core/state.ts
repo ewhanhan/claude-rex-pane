@@ -1,3 +1,6 @@
+/** A horizontal split puts the new pane to the right of the old one. */
+export type Direction = "horizontal" | "vertical";
+
 /** Left, top, width, and height, each as a share of the tab. */
 export type Rect = readonly [number, number, number, number];
 
