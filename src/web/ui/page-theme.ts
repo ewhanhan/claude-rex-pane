@@ -12,7 +12,7 @@ const applyTheme = ({ accent, border, mutedText, scheme, ...theme }: Theme) => {
   root.style.colorScheme = scheme;
 };
 
-/** Takes the colors that a program in the terminal asked for. */
+/** Takes the colors of a theme that Rex sends. */
 export const followTheme = ({
   background = "",
   foreground = "",

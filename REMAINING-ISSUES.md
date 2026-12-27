@@ -26,6 +26,7 @@ These were checked and do not hold.
 3. History pieces do not copy the growing string once per piece. An eof or empty read returns before the measuring encode. The final piece is not encoded. Building the string with `+` does not keep a per-piece copy of the growing tail.
 4. A throw from the opening `session.new_window` does not leave the pane blank. `show` has already rendered, and `isOpening` is cleared before `addTab`. The empty state can show, and New terminal can try again. See `attach` in `src/web/app.ts`.
 5. A history read that fails because the control connection dropped is not lost. Rex also closes the data socket, with code 1001. The feed first tries to resume. Rex refuses that with code 1008, so the feed starts over with a new ticket and reads the whole history. The console warning comes from the abandoned read. Checked with real Rex on 2026-12-26. This depends on Rex refusing the resume. If Rex ever accepts it after such a drop, the history stays missing.
+6. A later theme message does not lose colors from an earlier one (this was issue 9). A theme message holds a whole theme, and a color that is left out goes back to the built-in one. Rex's description of `set_theme` says so. Checked with real Rex on 2026-12-26: after a theme with only a background, Rex answers with built-in colors for the rest. The pane draws the colors that are left out from your own Rex theme.
 
 These were real on the commit and are already changed in the dirty tree. Do not file them again. Do verify the fix if you touch the same code.
 
@@ -135,23 +136,11 @@ One socket chunk can emit output, then a resize frame, then more output, in one 
 
 Expected: bytes emitted before the resize are parsed at the old size.
 
-## 9. A later theme message drops colors set only by an earlier message
-
-Still present. `src/web/terminal.ts` `themeFrom` (empty string fields are omitted) and `setTheme` (line 210–211):
-
-```ts
-xterm.options.theme = { ...ownTheme, ...themeFrom(message) };
-```
-
-`ownTheme` is the startup theme, not the last applied theme. xterm replaces missing colors from that object.
-
-Replication: `{ type: "theme", background: "#111111" }` then `{ type: "theme", foreground: "#eeeeee" }`. The background returns to the startup color, or to xterm's default when there was no startup theme.
-
-Expected: a partial theme message changes only the fields it carries.
-
 ## 10. A question mark consumes a whole OSC color command
 
-Still present. `src/web/replies.ts` line 20. `silenceReplies` is registered after the terminal is constructed (`src/web/terminal.ts` line 119), so its handler runs first.
+Fixed on 2026-12-26 in `src/web/replies.ts` and `src/web/terminal.ts`. xterm.js now handles every color command, and `isColorAnswer` drops only the answer that it would send. Before, the pane blocked the whole command. Checked with real Rex: all four mixes of OSC 4 and OSC 10 set the same colors as in Rex. While keys were typed, 219 questions got 219 answers. Without the filter, 222 questions got 393. The rest of this entry describes the old code.
+
+`src/web/replies.ts` line 20. `silenceReplies` is registered after the terminal is constructed (`src/web/terminal.ts` line 119), so its handler runs first.
 
 ```ts
 parser.registerOscHandler(command, (data) => data.split(";").includes("?"));
@@ -361,6 +350,14 @@ Found on 2026-12-26 with real Rex. Rex joins a character to the cell before the 
 Replication: type 🇨🇦 or 👍🏽 in zsh with syntax highlighting, which colors each part separately. The pane shows the parts side by side, and Rex shows one emoji. The line is misplaced in both, because zsh counts four columns and Rex counts two.
 
 Expected: the pane joins them as Rex does. The width rules can't do this alone, because xterm.js doesn't tell them what is in the cell before the cursor.
+
+## 30. Colors that a program set are lost when the pane opens again
+
+Found on 2026-12-26 with real Rex. A program can change the terminal's colors with OSC 4, 10, 11, and 12. The pane follows these while it is open. When you open it again, it shows the normal theme, but Rex still has the changed colors.
+
+Replication: run `printf '\e]11;#331122\e\\'`, then reload the page. The background goes back to the theme's color. A program that asks Rex for the background still gets `3333/1111/2222`.
+
+Expected: the pane shows the colors that Rex has. Rex offers only a part of them. `format` with `extra_palette` returns the 256 colors of OSC 4, but not the foreground, background, and cursor. The theme message holds the theme without the changes. The 256 commands would also be sent with every copy of the screen, and xterm.js redraws its styles for each one. Measure that first.
 
 ---
 

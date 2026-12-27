@@ -9,15 +9,23 @@ const CSI_QUESTIONS = [
   { final: "p", intermediates: "$", prefix: "?" },
 ] as const;
 
-const COLOR_COMMANDS = [4, 10, 11, 12] as const;
+const COMMAND_START = "\u001B]";
+const COMMAND_END = "\u001B\\";
+const COLOR = /^(?:4;\d+|1[012]);rgb:[\da-f]+\/[\da-f]+\/[\da-f]+$/u;
+
+/**
+ * Tells if xterm.js answers a question about a color. Rex answers it too, so
+ * this answer must not be sent. The question itself can't be hidden from
+ * xterm.js, because one command can ask for a color and set another.
+ */
+export const isColorAnswer = (data: string) =>
+  data.startsWith(COMMAND_START) &&
+  data.endsWith(COMMAND_END) &&
+  COLOR.test(data.slice(COMMAND_START.length, -COMMAND_END.length));
 
 export const silenceReplies = ({ parser }: Pick<Terminal, "parser">) => {
   for (const question of CSI_QUESTIONS) {
     parser.registerCsiHandler(question, () => true);
-  }
-
-  for (const command of COLOR_COMMANDS) {
-    parser.registerOscHandler(command, (data) => data.split(";").includes("?"));
   }
 
   parser.registerDcsHandler({ final: "q", intermediates: "$" }, () => true);

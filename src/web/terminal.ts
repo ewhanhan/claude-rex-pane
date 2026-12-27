@@ -9,7 +9,7 @@ import { blinkCursor } from "./blink.ts";
 import { cssColor } from "./core/color-scheme.ts";
 import { watchTerminal } from "./probe.ts";
 import { onPromptRedraw } from "./prompt.ts";
-import { silenceReplies } from "./replies.ts";
+import { isColorAnswer, silenceReplies } from "./replies.ts";
 import { createResize } from "./resize.ts";
 import { toRexTheme } from "./theme.ts";
 import { rexWidths } from "./widths.ts";
@@ -231,7 +231,9 @@ export const createTerminal = (
     },
     onInput: ({ onKeys, onPointer }: InputListeners) => {
       const forward = (data: string) => {
-        if (performance.now() - lastInput >= INPUT_WINDOW_MS) {
+        const isTooLate = performance.now() - lastInput >= INPUT_WINDOW_MS;
+
+        if (isTooLate || isColorAnswer(data)) {
           return;
         }
 
