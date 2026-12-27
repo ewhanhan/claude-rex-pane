@@ -34,6 +34,54 @@ export default defineConfig({
     env: { browser: true, node: true },
     ignorePatterns: [...core.ignorePatterns, ...generated],
     options: { typeAware: true, typeCheck: true },
+    overrides: [
+      {
+        files: ["src/web/core/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "../**",
+                    "!../../shared/*",
+                    "@xterm/*",
+                    "zod",
+                    "zod/*",
+                  ],
+                  message:
+                    "core takes plain data. Convert it first, or pass it in.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["src/web/rex/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "../**",
+                    "!../../shared/*",
+                    "!../api.ts",
+                    "!../core/*",
+                    "@xterm/*",
+                  ],
+                  message:
+                    "rex must not know the terminal or the page's controls.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
   },
   fmt: {
     ...ultraciteFmt,
