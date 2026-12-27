@@ -3,6 +3,9 @@ import type { Appearance } from "../../shared/appearance.ts";
 const HEX = /^#?(?<red>[\da-f]{2})(?<green>[\da-f]{2})(?<blue>[\da-f]{2})$/iu;
 const LIGHT_LUMINANCE = 140;
 
+export const cssColor = (color: string) =>
+  color.startsWith("#") ? color : `#${color}`;
+
 export const schemeFor = (color: string) => {
   const channels = HEX.exec(color)?.groups;
 

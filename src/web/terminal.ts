@@ -7,10 +7,11 @@ import "@xterm/xterm/css/xterm.css";
 import type { Appearance, Theme } from "../shared/appearance.ts";
 import type { ThemeMessage } from "./api.ts";
 import { blinkCursor } from "./blink.ts";
+import { cssColor } from "./core/color-scheme.ts";
 import { watchTerminal } from "./probe.ts";
 import { onPromptRedraw } from "./prompt.ts";
 import { silenceReplies } from "./replies.ts";
-import { cssColor, toRexTheme } from "./theme.ts";
+import { toRexTheme } from "./theme.ts";
 
 const INPUT_WINDOW_MS = 100;
 

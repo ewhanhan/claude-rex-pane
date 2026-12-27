@@ -6,8 +6,9 @@ import type { Call } from "./rex/client.ts";
 import { createInputQueue } from "./rex/input-queue.ts";
 import { createTerminal } from "./terminal.ts";
 import type { Look } from "./terminal.ts";
-import { followTheme, toRexTheme } from "./theme.ts";
+import { toRexTheme } from "./theme.ts";
 import { find } from "./ui/dom.ts";
+import { followTheme } from "./ui/page-theme.ts";
 import { retryLater } from "./ui/retry.ts";
 
 const SUBPROTOCOL = "rex.data.terminal.v1";
@@ -204,7 +205,7 @@ export const createPane = ({
     },
     onTheme: (theme) => {
       terminal.setTheme(theme);
-      followTheme(document.documentElement, theme);
+      followTheme(theme);
     },
     ready: async () => {
       await prepared;
