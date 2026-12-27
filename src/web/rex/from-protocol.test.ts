@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { Layer, RexWindow, SessionView } from "../api.ts";
-import { processFrom, sessionFrom } from "./from-protocol.ts";
+import type { Layer, ProcessState, RexWindow, SessionView } from "../api.ts";
+import { eventFrom, processFrom, sessionFrom } from "./from-protocol.ts";
 
 const tiled: Layer = {
   blocks: [{ block_id: "a" }, { block_id: "b", creator_name: "com.other" }],
@@ -173,5 +173,90 @@ describe(processFrom, () => {
       home: null,
       path: "",
     });
+  });
+});
+
+const request = (action: string, args: Readonly<Record<string, string>>) =>
+  eventFrom({
+    payload: { action, args, call_id: "7" },
+    type: "client_perform_requested",
+  });
+
+interface Report {
+  readonly child?: string;
+  readonly foreground?: ProcessState["foreground"];
+}
+
+const inBlock = (name: string, payload: Report) =>
+  eventFrom({
+    payload: {
+      event: { payload: { block_id: "a", name, payload }, type: "block_event" },
+      session_id: "s",
+    },
+    type: "session_event",
+  });
+
+describe(eventFrom, () => {
+  it("reads a request to open a web link", () => {
+    expect(
+      request("client.url.open", { url: "https://example.com/" })
+    ).toStrictEqual({
+      callId: "7",
+      kind: "request",
+      url: "https://example.com/",
+    });
+  });
+
+  it.each([
+    { action: "client.url.open", args: { url: "file:///etc/passwd" } },
+    { action: "client.url.open", args: { url: "data:text/html,hi" } },
+    { action: "client.url.open", args: {} },
+    { action: "pane.split", args: { url: "https://example.com/" } },
+  ])("gives no link for $action with $args", ({ action, args }) => {
+    expect(request(action, args)).toStrictEqual({
+      callId: "7",
+      kind: "request",
+      url: null,
+    });
+  });
+
+  it("reads a new program in a block", () => {
+    const foreground = { cwd: "/work", name: "vim" };
+
+    expect(inBlock("process_changed", { foreground })).toStrictEqual({
+      blockId: "a",
+      kind: "program",
+      process: { command: "vim", home: null, path: "/work" },
+      sessionId: "s",
+    });
+  });
+
+  it("reads any other change to the session", () => {
+    const changed = { kind: "session", sessionId: "s" };
+
+    expect(
+      eventFrom({ payload: { session_id: "s" }, type: "session_changed" })
+    ).toStrictEqual(changed);
+    expect(
+      eventFrom({
+        payload: { event: { type: "window_added" }, session_id: "s" },
+        type: "session_event",
+      })
+    ).toStrictEqual(changed);
+  });
+
+  it("skips what the page has no use for, or can't read", () => {
+    expect(inBlock("bell", {})).toBeNull();
+    expect(inBlock("process_changed", { child: "zsh" })).toBeNull();
+    expect(eventFrom({ type: "later" })).toBeNull();
+    expect(
+      eventFrom({ payload: {}, type: "client_perform_requested" })
+    ).toBeNull();
+    expect(
+      eventFrom({
+        payload: { event: { type: "block_event" }, session_id: "s" },
+        type: "session_event",
+      })
+    ).toBeNull();
   });
 });

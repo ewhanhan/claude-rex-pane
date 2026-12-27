@@ -1,18 +1,7 @@
-import type { z } from "zod";
-
 import { ROUTES } from "../shared/page-protocol.ts";
 import type { AddressField } from "../shared/page-protocol.ts";
 import { reloadOnNewAddress, takeAddress } from "./address.ts";
-import {
-  newSession,
-  openUrlArgs,
-  performRequest,
-  sessionEvent,
-  sessionScope,
-  processState,
-  shellLayout,
-} from "./api.ts";
-import type { ServerEvent } from "./api.ts";
+import { newSession, shellLayout } from "./api.ts";
 import { themeFor } from "./core/color-scheme.ts";
 import { blocksIn, focusedBlock, placePanes } from "./core/layout.ts";
 import type { Placement } from "./core/layout.ts";
@@ -30,14 +19,11 @@ import type { Pane, PaneAction } from "./pane.ts";
 import { createRex, openControlSocket, retryLater, RexError } from "./rex.ts";
 import type { ConnectionStatus } from "./rex.ts";
 import { createAttachment } from "./rex/attachment.ts";
-import { processFrom, sessionFrom } from "./rex/from-protocol.ts";
+import { eventFrom, processFrom, sessionFrom } from "./rex/from-protocol.ts";
+import type { RexEvent } from "./rex/from-protocol.ts";
 import { listenForShortcuts } from "./shortcuts.ts";
 import type { ShortcutAction } from "./shortcuts.ts";
 import { applyTheme } from "./theme.ts";
-
-type PerformRequest = z.infer<typeof performRequest>;
-
-type SessionEvent = z.infer<typeof sessionEvent>;
 
 const CONNECTION_TEXT: Record<ConnectionStatus, string> = {
   connected: "",
@@ -597,15 +583,13 @@ const refresh = () => {
   }
 };
 
-const perform = async ({ action, args, call_id }: PerformRequest) => {
-  const link =
-    action === "client.url.open"
-      ? openUrlArgs.safeParse(args).data?.url
-      : undefined;
-
-  if (link === undefined) {
+const perform = async ({
+  callId,
+  url,
+}: Extract<RexEvent, { kind: "request" }>) => {
+  if (url === null) {
     await call("client.reply", {
-      call_id,
+      call_id: callId,
       error: {
         code: "not_supported",
         message: "This pane only opens http and https links",
@@ -616,55 +600,33 @@ const perform = async ({ action, args, call_id }: PerformRequest) => {
   }
 
   const anchor = document.createElement("a");
-  anchor.href = link;
+  anchor.href = url;
   anchor.target = "_blank";
   anchor.rel = "noopener noreferrer";
-  anchor.textContent = link;
+  anchor.textContent = url;
   anchor.addEventListener("click", () => {
     ui.notice.hidden = true;
   });
   showNotice("Open ", anchor);
-  await call("client.reply", { call_id, result: null });
+  await call("client.reply", { call_id: callId, result: null });
 };
 
-const updateProgram = ({ event }: SessionEvent) => {
-  if (event.payload.name !== "process_changed") {
+const handleEvent = (event: RexEvent) => {
+  if (event.kind === "request") {
+    void act(async () => {
+      await perform(event);
+    });
+
     return;
   }
 
-  const state = processState.safeParse(event.payload.payload).data;
+  if (event.sessionId !== session?.id) {
+    return;
+  }
 
-  if (state !== undefined) {
-    titles.set(event.payload.block_id, titleFrom(processFrom(state), home));
+  if (event.kind === "program") {
+    titles.set(event.blockId, titleFrom(event.process, home));
     render();
-  }
-};
-
-const handleEvent = ({ payload, type }: ServerEvent) => {
-  if (type === "client_perform_requested") {
-    const { data: request } = performRequest.safeParse(payload);
-
-    if (request !== undefined) {
-      void act(async () => {
-        await perform(request);
-      });
-    }
-
-    return;
-  }
-
-  const scope = sessionScope.safeParse(payload).data;
-
-  if (scope === undefined || scope.session_id !== session?.id) {
-    return;
-  }
-
-  if (scope.event?.type === "block_event") {
-    const { data } = sessionEvent.safeParse(payload);
-
-    if (data !== undefined) {
-      updateProgram(data);
-    }
   } else {
     refresh();
   }
@@ -689,7 +651,13 @@ ui.splitDown.addEventListener("click", () => {
 document.addEventListener("visibilitychange", renderPanes);
 
 rex.start({
-  onEvent: handleEvent,
+  onEvent: (received) => {
+    const event = eventFrom(received);
+
+    if (event !== null) {
+      handleEvent(event);
+    }
+  },
   onStatus: (status) => {
     ui.connection.hidden = status === "connected";
     ui.connection.textContent = CONNECTION_TEXT[status];

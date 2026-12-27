@@ -1,8 +1,16 @@
+import {
+  openUrlArgs,
+  performRequest,
+  processState,
+  sessionEvent,
+  sessionScope,
+} from "../api.ts";
 import type {
   Layer as RexLayer,
   LayoutNode,
   ProcessState,
   RexWindow,
+  ServerEvent,
   SessionView,
 } from "../api.ts";
 import type { Layer, Leaf, Session, Tab } from "../core/state.ts";
@@ -85,3 +93,60 @@ export const processFrom = ({ child, foreground, home }: ProcessState) => {
     path: running?.cwd ?? "",
   };
 };
+
+const requestFrom = ({ payload }: ServerEvent) => {
+  const request = performRequest.safeParse(payload).data;
+
+  if (request === undefined) {
+    return null;
+  }
+
+  const { action, args, call_id: callId } = request;
+
+  const link =
+    action === "client.url.open" ? openUrlArgs.safeParse(args).data : undefined;
+
+  return { callId, kind: "request", url: link?.url ?? null } as const;
+};
+
+const programFrom = ({ payload }: ServerEvent) => {
+  const change = sessionEvent.safeParse(payload).data;
+  const event = change?.event.payload;
+
+  if (change === undefined || event?.name !== "process_changed") {
+    return null;
+  }
+
+  const state = processState.safeParse(event.payload).data;
+
+  return state === undefined
+    ? null
+    : ({
+        blockId: event.block_id,
+        kind: "program",
+        process: processFrom(state),
+        sessionId: change.session_id,
+      } as const);
+};
+
+/**
+ * Returns null for an event that the page has no use for. A request has no URL
+ * when Rex asks for anything but opening a web link.
+ */
+export const eventFrom = (event: ServerEvent) => {
+  if (event.type === "client_perform_requested") {
+    return requestFrom(event);
+  }
+
+  const scope = sessionScope.safeParse(event.payload).data;
+
+  if (scope === undefined) {
+    return null;
+  }
+
+  return scope.event?.type === "block_event"
+    ? programFrom(event)
+    : ({ kind: "session", sessionId: scope.session_id } as const);
+};
+
+export type RexEvent = NonNullable<ReturnType<typeof eventFrom>>;
