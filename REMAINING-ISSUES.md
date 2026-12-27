@@ -309,10 +309,36 @@ A passing run reports time-to-prompt. The history read and the scrollback write 
 
 Expected: the sample includes the history load, or the metric is named time-to-prompt.
 
+## 25. Some emoji take a different width than in Rex
+
+Found on 2026-12-26 with real Rex. `src/web/terminal.ts` uses `@xterm/addon-unicode11`, which measures single code points. Rex measures whole characters.
+
+| Text                   | Rex | Pane |
+| ---------------------- | --- | ---- |
+| ⚠️ or ❤️ (with U+FE0F) | 2   | 1    |
+| 1️⃣ (keycap)            | 2   | 1    |
+| 👍🏽 (skin tone)         | 2   | 4    |
+| 👨‍👩‍👧 (family)            | 2   | 6    |
+| 🫨 (Unicode 15)        | 2   | 1    |
+
+The text after such a character is in the wrong column, and so is the cursor.
+
+Expected: the pane gives each character the width that Rex gives it. xterm.js has an addon for this, `@xterm/addon-unicode-graphemes`. It isn't tested here yet.
+
+## 26. An old-style mouse report past column 95 has an extra byte
+
+Found on 2026-12-26 with real Rex. `onInput` in `src/web/terminal.ts` handles `onBinary` like `onData`. The xterm.js encoding guide says that `onBinary` has one byte in each character. Rex gets the text as UTF-8, so a byte above 127 becomes two.
+
+Replication: a program turns on mouse mode 1000 without mode 1006, and you click column 120. It reads `c2 98` instead of `98`. Programs that use mode 1006 aren't affected.
+
+## 27. A terminal opens before its pane is on the page
+
+Found on 2026-12-26 in the xterm.js docs, which say that the element must be visible when `open` is called. `createPane` in `src/web/pane.ts` creates the terminal, and `src/web/ui/panes.ts` adds the pane to the page after that. No effect was found: the character widths are right in the end.
+
 ---
 
 ## Order if you fix more than one
 
-The feed, the writer, and the resize bug all touch the path from a socket chunk to xterm. Fix the queue-replacement exit line (issue 5) and the resize-before-parse order (issue 8) in that order, and re-check both sequences after each change. History issues 1–3 are one function. CSS issues 19–21 are independent.
+Start with issue 25, because people see it most often. History issues 1–3 are one function.
 
 Do not revert the dirty-tree fixes in "Do not re-file" while fixing the page server or session lookup.
