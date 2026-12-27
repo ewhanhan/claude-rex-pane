@@ -1,5 +1,4 @@
 import { FitAddon } from "@xterm/addon-fit";
-import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
 import type { ITheme } from "@xterm/xterm";
 
@@ -13,6 +12,7 @@ import { onPromptRedraw } from "./prompt.ts";
 import { silenceReplies } from "./replies.ts";
 import { createResize } from "./resize.ts";
 import { toRexTheme } from "./theme.ts";
+import { rexWidths } from "./widths.ts";
 
 const INPUT_WINDOW_MS = 100;
 
@@ -140,8 +140,8 @@ export const createTerminal = (
 
   const fit = new FitAddon();
   xterm.loadAddon(fit);
-  xterm.loadAddon(new Unicode11Addon());
-  xterm.unicode.activeVersion = "11";
+  xterm.unicode.register(rexWidths);
+  xterm.unicode.activeVersion = rexWidths.version;
 
   let lastInput = Number.NEGATIVE_INFINITY;
   let isPointer = false;

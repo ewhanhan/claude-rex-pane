@@ -112,7 +112,7 @@ These are the names to use when a file moves or splits. A name under "New" joins
 | --- | --- |
 | `src/web/core` | `state.ts`, `update.ts`, `view.ts`, `selection.ts`, `layout.ts`, `title.ts`, `session-finder.ts`, `color-scheme.ts`, `coalesce.ts` |
 | `src/web/rex` | `protocol.ts`, `from-protocol.ts`, `client.ts`, `commands.ts`, `errors.ts`, `attachment.ts`, `handshake.ts`, `feed.ts`, `stream.ts`, `history.ts`, `input-queue.ts` |
-| `src/web/terminal` | `terminal.ts`, `xterm-theme.ts`, `blink.ts`, `prompt.ts`, `replies.ts`, `resize.ts`, `probe.ts` |
+| `src/web/terminal` | `terminal.ts`, `xterm-theme.ts`, `blink.ts`, `prompt.ts`, `replies.ts`, `resize.ts`, `widths.ts`, `probe.ts` |
 | `src/web/ui` | `tabs.ts`, `panes.ts`, `pane.ts`, `notice.ts`, `shortcuts.ts`, `page-theme.ts`, `retry.ts`, `dom.ts` |
 | `src/web` | `app.ts`, `page-server-client.ts`, `zod-without-eval.ts` |
 | `src/server` | New: `routes.ts`, `proxy.ts`, `rex-settings.ts` |

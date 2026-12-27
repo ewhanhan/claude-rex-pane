@@ -315,19 +315,23 @@ Expected: the sample includes the history load, or the metric is named time-to-p
 
 ## 25. Some emoji take a different width than in Rex
 
-Found on 2026-12-26 with real Rex. `src/web/terminal.ts` uses `@xterm/addon-unicode11`, which measures single code points. Rex measures whole characters.
+Fixed on 2026-12-26 in `src/web/widths.ts`. `@xterm/addon-unicode11` measured single code points, and Rex measures whole characters. The page now has its own rules, checked against Rex's answer for 163,911 characters and sequences:
 
-| Text                   | Rex | Pane |
-| ---------------------- | --- | ---- |
-| ⚠️ or ❤️ (with U+FE0F) | 2   | 1    |
-| 1️⃣ (keycap)            | 2   | 1    |
-| 👍🏽 (skin tone)         | 2   | 4    |
-| 👨‍👩‍👧 (family)            | 2   | 6    |
-| 🫨 (Unicode 15)        | 2   | 1    |
+| Widths from                                 | Different from Rex |
+| ------------------------------------------- | ------------------ |
+| `@xterm/addon-unicode11`, used before       | 2,566              |
+| `@xterm/addon-unicode-graphemes` 0.4.0      | 1,690              |
+| `@xterm/addon-unicode-graphemes` 0.5.0 beta | 990                |
+| `src/web/widths.ts`                         | 165                |
 
-The text after such a character is in the wrong column, and so is the cursor.
+158 of the 165 are emoji with U+FE0E, which asks for the plain text form. Rex makes them one column wide. xterm.js can't make a character narrower after it is printed.
 
-Expected: the pane gives each character the width that Rex gives it. xterm.js has an addon for this, `@xterm/addon-unicode-graphemes`. It isn't tested here yet.
+The official addon also gives Hindi, Thai, and invisible characters another width than Rex does.
+
+Two things got worse:
+
+- zsh with syntax highlighting counts ⚠️, ❤️, and 1️⃣ as one column, and 👍🏽 as four. Rex counts two, so it misplaces the line while you type them at the prompt. The pane used to agree with zsh there. It now shows what Rex shows.
+- Printing 20 MB of plain words takes xterm.js about 25 ms longer, on top of 225 ms. Colored output and Chinese take as long as before.
 
 ## 26. An old-style mouse report past column 95 has an extra byte
 
@@ -350,10 +354,18 @@ xterm.js has fixed this since, but 6.1 is still a beta. `xtermResizeFix` correct
 
 You could only see it while a program was running. At a shell prompt, the pane copies the screen from Rex after a resize. In random series of four resizes, with one special character in ten, 133 of 2,000 ended with wrong text before the fix, and none after it.
 
+## 29. Emoji parts with a color code between them don't join
+
+Found on 2026-12-26 with real Rex. Rex joins a character to the cell before the cursor. xterm.js forgets the character before a color code.
+
+Replication: type 🇨🇦 or 👍🏽 in zsh with syntax highlighting, which colors each part separately. The pane shows the parts side by side, and Rex shows one emoji. The line is misplaced in both, because zsh counts four columns and Rex counts two.
+
+Expected: the pane joins them as Rex does. The width rules can't do this alone, because xterm.js doesn't tell them what is in the cell before the cursor.
+
 ---
 
 ## Order if you fix more than one
 
-Start with issue 25, because people see it most often. History issues 1–3 are one function.
+History issues 1–3 are one function.
 
 Do not revert the dirty-tree fixes in "Do not re-file" while fixing the page server or session lookup.
