@@ -1,3 +1,4 @@
+import type { Title } from "./core/title.ts";
 import { find } from "./dom.ts";
 import { createFeed } from "./feed.ts";
 import type { ChannelHandlers } from "./feed.ts";
@@ -8,7 +9,6 @@ import { createInputQueue } from "./rex/input-queue.ts";
 import { createTerminal } from "./terminal.ts";
 import type { Look } from "./terminal.ts";
 import { followTheme, toRexTheme } from "./theme.ts";
-import type { Title } from "./title.ts";
 
 const SUBPROTOCOL = "rex.data.terminal.v1";
 const RESIZE_DELAY_MS = 80;

@@ -12,12 +12,17 @@ import {
   processState,
   shellLayout,
 } from "./api.ts";
-import type { RexWindow, ServerEvent, SessionView } from "./api.ts";
+import type { ServerEvent } from "./api.ts";
 import { themeFor } from "./core/color-scheme.ts";
+import { blocksIn, focusedBlock, placePanes } from "./core/layout.ts";
+import type { Placement } from "./core/layout.ts";
+import { createSelection } from "./core/selection.ts";
 import { createSessionFinder } from "./core/session-finder.ts";
+import { newerSession } from "./core/state.ts";
+import type { Session } from "./core/state.ts";
+import { paneName, tabName, titleFrom } from "./core/title.ts";
+import type { Title } from "./core/title.ts";
 import { find, nextEvent } from "./dom.ts";
-import { placePanes } from "./layout.ts";
-import type { Placement } from "./layout.ts";
 import { loadAppearance } from "./look.ts";
 import { createMemory } from "./memory.ts";
 import { createPane } from "./pane.ts";
@@ -25,19 +30,14 @@ import type { Pane, PaneAction } from "./pane.ts";
 import { createRex, openControlSocket, retryLater, RexError } from "./rex.ts";
 import type { ConnectionStatus } from "./rex.ts";
 import { createAttachment } from "./rex/attachment.ts";
-import { createSelection } from "./selection.ts";
-import { newerView } from "./session.ts";
+import { processFrom, sessionFrom } from "./rex/from-protocol.ts";
 import { listenForShortcuts } from "./shortcuts.ts";
 import type { ShortcutAction } from "./shortcuts.ts";
 import { applyTheme } from "./theme.ts";
-import { titleFrom } from "./title.ts";
-import type { Title } from "./title.ts";
 
 type PerformRequest = z.infer<typeof performRequest>;
 
 type SessionEvent = z.infer<typeof sessionEvent>;
-
-const DEFAULT_LABEL_ID_LENGTH = 8;
 
 const CONNECTION_TEXT: Record<ConnectionStatus, string> = {
   connected: "",
@@ -118,26 +118,11 @@ if (appearance.scheme === "system") {
 const panes = new Map<string, Pane>();
 const titles = new Map<string, Title>();
 let home = "";
-const tabs = new Map<string, ReturnType<typeof createTab>>();
+const tabItems = new Map<string, ReturnType<typeof createTab>>();
 const selection = createSelection();
-let view: SessionView | null = null;
+let session: Session | null = null;
 
-const activeWindow = () => selection.windowOf(view);
-
-const focusedBlock = (window: RexWindow) =>
-  window.focused_block_id ?? window.layers?.[0]?.blocks?.[0]?.block_id;
-
-const tabName = (window: RexWindow) => {
-  const fallback = `Window ${window.window_id.slice(-DEFAULT_LABEL_ID_LENGTH)}`;
-
-  const given = window.label ?? "";
-
-  if (given !== "" && given !== fallback) {
-    return given;
-  }
-
-  return titles.get(focusedBlock(window) ?? "")?.program ?? "Terminal";
-};
+const activeTab = () => selection.tabOf(session);
 
 const report = (error: Error) => {
   if (!(error instanceof RexError && error.code === "disconnected")) {
@@ -199,9 +184,9 @@ const findSession = createSessionFinder({
 let isOpening = true;
 
 const inSession = <Result>(run: (sessionId: string) => Promise<Result>) => {
-  if (view !== null && activeWindow() !== undefined) {
-    const sessionId = view.session_id;
-    void act(async () => await run(sessionId));
+  if (session !== null && activeTab() !== null) {
+    const { id } = session;
+    void act(async () => await run(id));
   }
 };
 
@@ -212,8 +197,8 @@ const moveTo = (move: () => void) => {
 };
 
 const split = (direction: "horizontal" | "vertical", blockId?: string) => {
-  const window = activeWindow();
-  const anchor = blockId ?? (window && focusedBlock(window));
+  const tab = activeTab();
+  const anchor = blockId ?? (tab && focusedBlock(tab));
 
   inSession(async (sessionId) => {
     const { block_ids: added } = await call("session.new_split", {
@@ -222,7 +207,7 @@ const split = (direction: "horizontal" | "vertical", blockId?: string) => {
       layout: shellLayout(cwd),
       session_id: sessionId,
       side: "after",
-      ...(anchor !== undefined && { anchor_id: anchor }),
+      ...(anchor !== null && { anchor_id: anchor }),
     });
 
     const [first] = added ?? [];
@@ -236,7 +221,7 @@ const split = (direction: "horizontal" | "vertical", blockId?: string) => {
 };
 
 const step = (offset: number) => {
-  const current = view;
+  const current = session;
 
   if (current !== null) {
     moveTo(() => {
@@ -245,8 +230,8 @@ const step = (offset: number) => {
   }
 };
 
-const toggleZoom = (blockId: string | undefined) => {
-  if (blockId !== undefined) {
+const toggleZoom = (blockId: string | null) => {
+  if (blockId !== null) {
     moveTo(() => {
       selection.toggleZoom(blockId);
     });
@@ -267,12 +252,12 @@ const SHORTCUT_RUNNERS: Record<ShortcutAction, () => void> = {
     split("horizontal");
   },
   toggleZoom: () => {
-    const window = activeWindow();
-    toggleZoom(window && focusedBlock(window));
+    const tab = activeTab();
+    toggleZoom(tab && focusedBlock(tab));
   },
 };
 
-const createTab = (windowId: string) => {
+const createTab = (tabId: string) => {
   const item = document.createElement("li");
   const select = document.createElement("button");
   const close = document.createElement("button");
@@ -286,7 +271,7 @@ const createTab = (windowId: string) => {
 
   select.addEventListener("click", () => {
     moveTo(() => {
-      selection.select(windowId);
+      selection.select(tabId);
     });
   });
   close.addEventListener("click", () => {
@@ -294,7 +279,7 @@ const createTab = (windowId: string) => {
       async (sessionId) =>
         await call("session.close_window", {
           session_id: sessionId,
-          window_id: windowId,
+          window_id: tabId,
         })
     );
   });
@@ -303,35 +288,36 @@ const createTab = (windowId: string) => {
 };
 
 const renderTabs = () => {
-  const windows = (view?.windows ?? []).map((each) => selection.own(each));
-  const hasTabs = windows.length > 1;
+  const tabs = (session?.tabs ?? []).map((each) => selection.own(each));
+  const hasTabs = tabs.length > 1;
   ui.bar.hidden = !hasTabs && appearance.panes.hasHeaders;
   root.classList.toggle("has-tabs", hasTabs);
-  const active = activeWindow()?.window_id;
+  const activeId = activeTab()?.id;
 
-  for (const [id, tab] of tabs) {
-    if (!windows.some((window) => window.window_id === id)) {
-      tab.item.remove();
-      tabs.delete(id);
+  for (const [id, { item }] of tabItems) {
+    if (!tabs.some((tab) => tab.id === id)) {
+      item.remove();
+      tabItems.delete(id);
     }
   }
 
-  for (const [index, window] of windows.entries()) {
-    const tab = tabs.get(window.window_id) ?? createTab(window.window_id);
-    const name = tabName(window);
-    tabs.set(window.window_id, tab);
-    tab.select.textContent = name;
-    tab.select.title = name;
-    tab.close.setAttribute("aria-label", `Close tab ${name}`);
+  for (const [index, tab] of tabs.entries()) {
+    const created = tabItems.get(tab.id) ?? createTab(tab.id);
+    const { close, item, select } = created;
+    const name = tabName(tab, titles);
+    tabItems.set(tab.id, created);
+    select.textContent = name;
+    select.title = name;
+    close.setAttribute("aria-label", `Close tab ${name}`);
 
-    if (window.window_id === active) {
-      tab.select.setAttribute("aria-current", "page");
+    if (tab.id === activeId) {
+      select.setAttribute("aria-current", "page");
     } else {
-      tab.select.removeAttribute("aria-current");
+      select.removeAttribute("aria-current");
     }
 
-    if (ui.tabs.children[index] !== tab.item) {
-      ui.tabs.insertBefore(tab.item, ui.tabs.children[index] ?? null);
+    if (ui.tabs.children[index] !== item) {
+      ui.tabs.insertBefore(item, ui.tabs.children[index] ?? null);
     }
   }
 };
@@ -380,7 +366,7 @@ const paneFor = (sessionId: string, { blockId }: Placement) => {
       runPaneAction(action, blockId);
     },
     onFocus: () => {
-      if (activeWindow()?.focused_block_id !== blockId) {
+      if (activeTab()?.focusedId !== blockId) {
         selection.focus(blockId);
         render();
       }
@@ -398,30 +384,14 @@ const paneFor = (sessionId: string, { blockId }: Placement) => {
   return pane;
 };
 
-const blockCount = (window: RexWindow | undefined) =>
-  (window?.layers ?? []).reduce(
-    (count, layer) => count + (layer.blocks?.length ?? 0),
-    0
-  );
-
 const percent = (fraction: number) => `${fraction * 100}%`;
 
 const renderPanes = () => {
-  const window = activeWindow();
-
-  const placed =
-    view !== null && window !== undefined ? placePanes(window) : [];
-
-  const terminals = placed.filter((placement) => placement.terminal);
+  const tab = activeTab();
+  const placed = tab === null ? [] : placePanes(tab);
+  const terminals = placed.filter((placement) => placement.isTerminal);
   const shown = new Set(terminals.map((placement) => placement.blockId));
-
-  const alive = new Set(
-    view?.windows?.flatMap((each) =>
-      (each.layers ?? []).flatMap((layer) =>
-        (layer.blocks ?? []).map((block) => block.block_id)
-      )
-    )
-  );
+  const alive = new Set(session?.tabs.flatMap(blocksIn));
 
   for (const [id, pane] of panes) {
     if (!alive.has(id)) {
@@ -434,9 +404,11 @@ const renderPanes = () => {
     }
   }
 
-  if (view !== null) {
+  if (session !== null && tab !== null) {
+    const isAlone = blocksIn(tab).length < 2;
+
     for (const placement of terminals) {
-      const pane = paneFor(view.session_id, placement);
+      const pane = paneFor(session.id, placement);
       const [x, y, width, height] = placement.rect;
       const title = titles.get(placement.blockId);
       const { style } = pane.element;
@@ -450,29 +422,25 @@ const renderPanes = () => {
         pane.setTitle(title);
       }
 
-      pane.setAlone(blockCount(window) < 2);
+      pane.setAlone(isAlone);
       pane.element.hidden = false;
-      pane.element.classList.toggle("floating", placement.floating);
+      pane.element.classList.toggle("floating", placement.isFloating);
       pane.element.classList.toggle(
         "focused",
-        terminals.length > 1 && placement.blockId === window?.focused_block_id
+        terminals.length > 1 && placement.blockId === tab.focusedId
       );
-      pane.element.setAttribute(
-        "aria-label",
-        placement.label ?? title?.program ?? "Terminal"
-      );
+      pane.element.setAttribute("aria-label", paneName(placement.label, title));
       pane.setActive(isSeen());
     }
   }
 
-  ui.empty.hidden = window !== undefined || isOpening;
-  ui.splitRight.disabled = window === undefined;
-  ui.splitDown.disabled = window === undefined;
+  ui.empty.hidden = tab !== null || isOpening;
+  ui.splitRight.disabled = tab === null;
+  ui.splitDown.disabled = tab === null;
 };
 
 const followFocus = () => {
-  const window = activeWindow();
-  const pane = panes.get(window?.focused_block_id ?? "");
+  const pane = panes.get(activeTab()?.focusedId ?? "");
   const holder = document.activeElement;
 
   const keyboardOnControl =
@@ -489,44 +457,44 @@ const render = () => {
 };
 
 const lookUpPrograms = async (sessionId: string) => {
-  const unknown = (view?.windows ?? [])
-    .flatMap((window) => window.layers ?? [])
-    .flatMap((layer) => layer.blocks ?? [])
-    .map((block) => block.block_id)
+  const unknown = (session?.tabs ?? [])
+    .flatMap(blocksIn)
     .filter((id) => id !== "" && !titles.has(id));
 
   await Promise.allSettled(
     unknown.map(async (blockId) => {
-      const state = await call("com.superlogical.terminal.process", {
-        args: {},
-        block_id: blockId,
-        session_id: sessionId,
-      });
+      const process = processFrom(
+        await call("com.superlogical.terminal.process", {
+          args: {},
+          block_id: blockId,
+          session_id: sessionId,
+        })
+      );
 
-      home = state.home ?? home;
-      titles.set(blockId, titleFrom(state, home));
+      home = process.home ?? home;
+      titles.set(blockId, titleFrom(process, home));
     })
   );
   render();
 };
 
-const show = (next: SessionView) => {
-  const held = view;
-  view = newerView(view, next);
+const show = (next: Session) => {
+  const held = session;
+  session = newerSession(session, next);
 
-  if (view === held) {
+  if (session === held) {
     return;
   }
 
   render();
   followFocus();
   void act(async () => {
-    await lookUpPrograms(next.session_id);
+    await lookUpPrograms(next.id);
   });
 };
 
 const forget = () => {
-  view = null;
+  session = null;
   render();
 };
 
@@ -547,20 +515,18 @@ const addTab = async (sessionId: string) => {
 const attach = async () => {
   const sessionId = await findSession();
 
-  if (view !== null && view.session_id !== sessionId) {
+  if (session !== null && session.id !== sessionId) {
     forget();
   }
 
-  const { view: attached } = await call("session.attach", {
-    session_id: sessionId,
-  });
-
+  const { view } = await call("session.attach", { session_id: sessionId });
+  const attached = sessionFrom(view);
   show(attached);
 
   if (isOpening) {
     isOpening = false;
 
-    if ((attached.windows ?? []).length === 0) {
+    if (attached.tabs.length === 0) {
       void act(async () => {
         await addTab(sessionId);
       });
@@ -580,15 +546,15 @@ const attachment = createAttachment({
 });
 
 const newTerminal = () => {
-  if (view === null) {
+  if (session === null) {
     attachment.start();
 
     return;
   }
 
-  const sessionId = view.session_id;
+  const { id } = session;
   void act(async () => {
-    await addTab(sessionId);
+    await addTab(id);
   });
 };
 
@@ -596,7 +562,7 @@ let refreshing = false;
 let stale = false;
 
 const fetchView = async () => {
-  if (!stale || view === null) {
+  if (!stale || session === null) {
     refreshing = false;
 
     return;
@@ -605,7 +571,8 @@ const fetchView = async () => {
   stale = false;
 
   try {
-    show(await call("session.view", { session_id: view.session_id }));
+    const view = await call("session.view", { session_id: session.id });
+    show(sessionFrom(view));
   } catch (error) {
     if (!(error instanceof Error)) {
       throw error;
@@ -668,7 +635,7 @@ const updateProgram = ({ event }: SessionEvent) => {
   const state = processState.safeParse(event.payload.payload).data;
 
   if (state !== undefined) {
-    titles.set(event.payload.block_id, titleFrom(state, home));
+    titles.set(event.payload.block_id, titleFrom(processFrom(state), home));
     render();
   }
 };
@@ -688,7 +655,7 @@ const handleEvent = ({ payload, type }: ServerEvent) => {
 
   const scope = sessionScope.safeParse(payload).data;
 
-  if (scope === undefined || scope.session_id !== view?.session_id) {
+  if (scope === undefined || scope.session_id !== session?.id) {
     return;
   }
 
