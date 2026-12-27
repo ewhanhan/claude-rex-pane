@@ -339,6 +339,17 @@ Replication: a program turns on mouse mode 1000 without mode 1006, and you click
 
 Found on 2026-12-26 in the xterm.js docs, which say that the element must be visible when `open` is called. `createPane` in `src/web/pane.ts` creates the terminal, and `src/web/ui/panes.ts` adds the pane to the page after that. No effect was found: the character widths are right in the end.
 
+## 28. A resize mixes up emoji and accents
+
+Fixed on 2026-12-26 in `vite.config.ts`. When a wrapped line wraps again at another width, some characters got the text of others: 👩🏽‍💻 became 👨‍👩‍👧, and an accent moved to another letter. The cause is `copyCellsFrom` in xterm.js 6.0.0 (`src/common/buffer/BufferLine.ts`, lines 501-508):
+
+- It copies the text of every combined character to the right of the start, and not only of the cells it was asked to copy.
+- When it moves text within a row, it reads some of it after it was overwritten.
+
+xterm.js has fixed this since, but 6.1 is still a beta. `xtermResizeFix` corrects the function when the page is built. If the code in xterm.js no longer matches, the build stops. Remove the fix when you update to 6.1. A pnpm patch would do the same, but the function is in a line of 136,000 characters, so nobody could review it.
+
+You could only see it while a program was running. At a shell prompt, the pane copies the screen from Rex after a resize. In random series of four resizes, with one special character in ten, 133 of 2,000 ended with wrong text before the fix, and none after it.
+
 ---
 
 ## Order if you fix more than one

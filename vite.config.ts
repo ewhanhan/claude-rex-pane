@@ -34,9 +34,32 @@ const unsafeHtml = [
   property,
 }));
 
+const copyAnyText =
+  "let l=Object.keys(t._combined);for(let a=0;a<l.length;a++){let u=parseInt(l[a],10);u>=e&&(this._combined[u-e+i]=t._combined[u])}";
+
+const copyOwnText =
+  "for(let[a,u]of Object.entries(t._combined))+a>=e&&+a<e+r&&(this._combined[+a-e+i]=u)";
+
+const xtermResizeFix = {
+  name: "xterm-resize-fix",
+  transform: {
+    filter: { id: /@xterm\/xterm\/lib\/xterm\.mjs$/u },
+    handler: (code: string) => {
+      if (!code.includes(copyAnyText)) {
+        throw new Error(
+          "xterm.js changed. See issue 28 in REMAINING-ISSUES.md to check if this fix is still needed."
+        );
+      }
+
+      return { code: code.replace(copyAnyText, copyOwnText), map: null };
+    },
+  },
+};
+
 export default defineConfig({
   root: "src/web",
   build: { outDir: "../../plugin/page", emptyOutDir: true, target: "esnext" },
+  plugins: [xtermResizeFix],
   pack: [
     { ...bundle, entry: ["src/mod/register.ts"], outDir: "plugin/hooks" },
     { ...bundle, entry: ["src/server/server.ts"], outDir: "plugin" },
@@ -165,5 +188,10 @@ export default defineConfig({
     ...ultraciteFmt,
     ignorePatterns: [...ultraciteFmt.ignorePatterns, ...generated],
   },
-  test: { root: ".", include: ["src/**/*.test.ts"] },
+  test: {
+    root: ".",
+    include: ["src/**/*.test.ts"],
+    alias: { "@xterm/xterm": "@xterm/xterm/lib/xterm.mjs" },
+    server: { deps: { inline: ["@xterm/xterm"] } },
+  },
 });

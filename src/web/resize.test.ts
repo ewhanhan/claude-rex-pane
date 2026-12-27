@@ -70,6 +70,24 @@ describe(createResize, () => {
     await expect(lines()).resolves.toStrictEqual([`${TEXT}123`]);
   });
 
+  it.each([
+    { columns: 30, to: 13 },
+    { columns: 24, to: 20 },
+    { columns: 17, to: 9 },
+    { columns: 12, to: 31 },
+  ])(
+    "keeps the accent on each letter from $columns to $to columns",
+    async ({ columns, to }) => {
+      const { lines, resize, write } = opened(columns, 12);
+      const text = "e\u0301a-o\u0302bc-n\u0303-u\u0308def.".repeat(4);
+
+      write(text);
+      resize(to, 12);
+
+      await expect(lines()).resolves.toStrictEqual([text]);
+    }
+  );
+
   it.each([5, 6, 7, 9, 11])(
     "continues wide characters at %i columns",
     async (columns) => {
