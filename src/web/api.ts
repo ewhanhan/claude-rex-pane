@@ -140,7 +140,31 @@ interface Layout {
   };
 }
 
-interface BlockEvent {
+interface InCell {
+  readonly mods: string;
+  readonly x: number;
+  readonly y: number;
+}
+
+interface MouseInput {
+  readonly payload: InCell & {
+    readonly action: "motion" | "press" | "release";
+    readonly button: string;
+  };
+  readonly type: "mouse";
+}
+
+interface WheelInput {
+  readonly payload: InCell & {
+    readonly delta_mode: "line";
+    readonly delta_y: number;
+  };
+  readonly type: "wheel";
+}
+
+type PointerInput = MouseInput | WheelInput;
+
+interface FocusInput {
   readonly payload: { readonly action: "in" | "out" };
   readonly type: "focus";
 }
@@ -151,7 +175,7 @@ interface NoArgs {
 
 export interface RexParams {
   "block.close": InBlock;
-  "block.event": InBlock & { readonly event: BlockEvent };
+  "block.event": InBlock & { readonly event: FocusInput | PointerInput };
   "client.reply": {
     readonly call_id: string;
     readonly error?: { readonly code: string; readonly message: string };

@@ -2,6 +2,7 @@ import type { Title } from "./core/state.ts";
 import { createFeed } from "./feed.ts";
 import type { ChannelHandlers } from "./feed.ts";
 import { PIECE_BYTES, readHistory } from "./history.ts";
+import type { MouseReport } from "./mouse.ts";
 import type { Call } from "./rex/client.ts";
 import { createInputQueue } from "./rex/input-queue.ts";
 import { createTerminal } from "./terminal.ts";
@@ -273,22 +274,28 @@ export const createPane = ({
     },
   });
 
-  const input = createInputQueue({
+  const queue = createInputQueue<MouseReport>({
     canSend: canWrite,
     onLost: () => {
       if (feed.status() !== "closed") {
         onInputLost();
       }
     },
-    send: async (data) => {
-      await call("com.superlogical.terminal.write", {
-        args: { data },
-        ...address,
-      });
+    send: async (input) => {
+      await (input.kind === "text"
+        ? call("com.superlogical.terminal.write", {
+            args: { data: input.text },
+            ...address,
+          })
+        : call("block.event", { event: input.report, ...address }));
     },
   });
 
-  terminal.onInput({ onKeys: input.add, onPointer: input.addPointer });
+  terminal.onInput({
+    onKeys: queue.add,
+    onMouse: queue.addMouse,
+    onPointer: queue.addPointer,
+  });
   terminal.onPromptRedraw(() => {
     feed.refresh();
   });
@@ -323,7 +330,7 @@ export const createPane = ({
       terminal.focus();
     },
     resumeInput: () => {
-      input.resume();
+      queue.resume();
     },
     setActive: (active: boolean) => {
       feed.setActive(active);

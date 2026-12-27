@@ -1,9 +1,13 @@
 const PAUSE_MS = 1000;
 
-interface InputQueueOptions {
+type Input<Report> =
+  | { readonly kind: "mouse"; readonly report: Report }
+  | { readonly kind: "text"; readonly text: string };
+
+interface InputQueueOptions<Report> {
   readonly canSend: () => boolean;
   readonly onLost: () => void;
-  readonly send: (data: string) => Promise<void>;
+  readonly send: (input: Input<Report>) => Promise<void>;
 }
 
 /**
@@ -15,12 +19,12 @@ interface InputQueueOptions {
  * discards the rest of what the person is typing, until it can send again and
  * the person has paused. Otherwise a command could run without that piece.
  */
-export const createInputQueue = ({
+export const createInputQueue = <Report>({
   canSend,
   onLost,
   send,
-}: InputQueueOptions) => {
-  let buffered = "";
+}: InputQueueOptions<Report>) => {
+  let waiting: Input<Report>[] = [];
   let sending = false;
   let isCutOff = false;
   let lastLoss = Number.NEGATIVE_INFINITY;
@@ -28,20 +32,30 @@ export const createInputQueue = ({
   const isDiscarding = () =>
     isCutOff || performance.now() - lastLoss < PAUSE_MS;
 
+  const hold = (text: string) => {
+    const last = waiting.at(-1);
+
+    waiting =
+      last?.kind === "text"
+        ? [...waiting.slice(0, -1), { kind: "text", text: last.text + text }]
+        : [...waiting, { kind: "text", text }];
+  };
+
   const flush = async () => {
-    if (buffered === "" || !canSend()) {
+    const [next, ...rest] = waiting;
+
+    if (next === undefined || !canSend()) {
       sending = false;
 
       return;
     }
 
-    const data = buffered;
-    buffered = "";
+    waiting = rest;
 
     try {
-      await send(data);
+      await send(next);
     } catch {
-      buffered = "";
+      waiting = [];
       isCutOff = !canSend();
       lastLoss = performance.now();
       onLost();
@@ -57,20 +71,28 @@ export const createInputQueue = ({
     }
   };
 
+  const canPoint = () => canSend() && !isDiscarding();
+
   return {
-    add: (data: string) => {
+    add: (text: string) => {
       if (isDiscarding()) {
         lastLoss = performance.now();
 
         return;
       }
 
-      buffered += data;
+      hold(text);
       start();
     },
-    addPointer: (data: string) => {
-      if (canSend() && !isDiscarding()) {
-        buffered += data;
+    addMouse: (report: Report) => {
+      if (canPoint()) {
+        waiting = [...waiting, { kind: "mouse", report }];
+        start();
+      }
+    },
+    addPointer: (text: string) => {
+      if (canPoint()) {
+        hold(text);
         start();
       }
     },

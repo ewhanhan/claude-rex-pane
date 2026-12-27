@@ -7,6 +7,8 @@ import type { Appearance, Theme } from "../shared/appearance.ts";
 import type { ThemeMessage } from "./api.ts";
 import { blinkCursor } from "./blink.ts";
 import { cssColor } from "./core/color-scheme.ts";
+import { readMouseReport } from "./mouse.ts";
+import type { MouseReport } from "./mouse.ts";
 import { watchTerminal } from "./probe.ts";
 import { onPromptRedraw } from "./prompt.ts";
 import { onTyped } from "./replies.ts";
@@ -94,6 +96,7 @@ const startingTheme = (theme: Theme | null) => {
 
 interface InputListeners {
   readonly onKeys: (data: string) => void;
+  readonly onMouse: (report: MouseReport) => void;
   readonly onPointer: (data: string) => void;
 }
 
@@ -195,7 +198,7 @@ export const createTerminal = (
     onFocus: (listener: () => void) => {
       container.addEventListener("focusin", listener);
     },
-    onInput: ({ onKeys, onPointer }: InputListeners) => {
+    onInput: ({ onKeys, onMouse, onPointer }: InputListeners) => {
       onTyped(xterm, (data) => {
         if (isPointer) {
           onPointer(data);
@@ -203,7 +206,9 @@ export const createTerminal = (
           onKeys(data);
         }
       });
-      xterm.onBinary(onPointer);
+      xterm.onBinary((report) => {
+        onMouse(readMouseReport(report));
+      });
     },
     onPromptRedraw: (listener: () => void) => {
       onPromptRedraw(xterm, listener);

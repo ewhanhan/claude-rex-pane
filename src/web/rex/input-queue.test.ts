@@ -15,14 +15,14 @@ const createWorld = () => {
   const link = { isUp: true };
   const losses: string[] = [];
 
-  const queue = createInputQueue({
+  const queue = createInputQueue<string>({
     canSend: () => link.isUp,
     onLost: () => {
       losses.push("lost");
     },
-    send: async (data) => {
+    send: async (input) => {
       const answer = Promise.withResolvers<null>();
-      requests.push(data);
+      requests.push(input.kind === "text" ? input.text : input.report);
       answers.push(answer);
       await answer.promise;
     },
@@ -168,6 +168,29 @@ describe(createInputQueue, () => {
     reconnect();
 
     expect(requests).toStrictEqual(["a", "<click>b", "c"]);
+  });
+
+  it("sends a mouse report by itself, in order, but never keeps it", async () => {
+    const { accept, drop, queue, reconnect, requests } = createWorld();
+    queue.add("a");
+    queue.add("b");
+    queue.addMouse("<press>");
+    queue.addMouse("<release>");
+    queue.add("c");
+    queue.add("d");
+    await accept();
+    await accept();
+    await accept();
+    await accept();
+    await accept();
+
+    expect(requests).toStrictEqual(["a", "b", "<press>", "<release>", "cd"]);
+
+    await drop();
+    queue.addMouse("<late press>");
+    reconnect();
+
+    expect(requests).toHaveLength(5);
   });
 
   it("sends nothing when there is nothing to resume", () => {

@@ -324,7 +324,9 @@ Two things got worse:
 
 ## 26. An old-style mouse report past column 95 has an extra byte
 
-Found on 2026-12-26 with real Rex. `onInput` in `src/web/terminal.ts` handles `onBinary` like `onData`. The xterm.js encoding guide says that `onBinary` has one byte in each character. Rex gets the text as UTF-8, so a byte above 127 becomes two.
+Fixed on 2026-12-27. `src/web/mouse.ts` reads the report of xterm.js back into a click, a move, or a turn of the wheel, and the pane sends it to Rex with `block.event`. Rex then writes the report for the program. The usual way is to send the bytes as they are, but Rex's `write` takes only text. Checked with real Rex in the modes 1000 and 1003: clicks, drags, the wheel, and modifier keys have one byte for each number, and they stay in order with typed keys.
+
+The rest of this entry describes the old code. Found on 2026-12-26 with real Rex. `onInput` in `src/web/terminal.ts` handles `onBinary` like `onData`. The xterm.js encoding guide says that `onBinary` has one byte in each character. Rex gets the text as UTF-8, so a byte above 127 becomes two.
 
 Replication: a program turns on mouse mode 1000 without mode 1006, and you click column 120. It reads `c2 98` instead of `98`. Programs that use mode 1006 aren't affected.
 
