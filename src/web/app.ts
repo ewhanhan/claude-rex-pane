@@ -3,14 +3,15 @@ import type { AddressField } from "../shared/page-protocol.ts";
 import { reloadOnNewAddress, takeAddress } from "./address.ts";
 import { newSession, shellLayout } from "./api.ts";
 import { themeFor } from "./core/color-scheme.ts";
-import { blocksIn, focusedBlock, placePanes } from "./core/layout.ts";
-import type { Placement } from "./core/layout.ts";
-import { createSelection } from "./core/selection.ts";
+import { blocksIn, focusedBlock } from "./core/layout.ts";
+import { currentTab } from "./core/selection.ts";
 import { createSessionFinder } from "./core/session-finder.ts";
-import { newerSession } from "./core/state.ts";
+import { START } from "./core/state.ts";
 import type { Session } from "./core/state.ts";
-import { paneName, tabName, titleFrom } from "./core/title.ts";
-import type { Title } from "./core/title.ts";
+import { update } from "./core/update.ts";
+import type { StateEvent } from "./core/update.ts";
+import { viewOf } from "./core/view.ts";
+import type { View } from "./core/view.ts";
 import { loadAppearance } from "./look.ts";
 import { createMemory } from "./memory.ts";
 import { createPane } from "./pane.ts";
@@ -104,13 +105,10 @@ if (appearance.scheme === "system") {
 }
 
 const panes = new Map<string, Pane>();
-const titles = new Map<string, Title>();
-let home = "";
 const tabItems = new Map<string, ReturnType<typeof createTab>>();
-const selection = createSelection();
-let session: Session | null = null;
+let state = START;
 
-const activeTab = () => selection.tabOf(session);
+const activeTab = () => currentTab(state.selection, state.session);
 
 const tell = (error: Error) => {
   showNotice(error.message);
@@ -118,6 +116,12 @@ const tell = (error: Error) => {
 
 const report = (error: Error) => {
   if (!(error instanceof RexError && error.code === "disconnected")) {
+    tell(error);
+  }
+};
+
+const tellUnlessFromRex = (error: Error) => {
+  if (!(error instanceof RexError)) {
     tell(error);
   }
 };
@@ -176,19 +180,34 @@ const findSession = createSessionFinder({
   },
 });
 
-let isOpening = true;
-
 const inSession = <Result>(run: (sessionId: string) => Promise<Result>) => {
-  if (session !== null && activeTab() !== null) {
-    const { id } = session;
+  if (state.session !== null && activeTab() !== null) {
+    const { id } = state.session;
     void act(async () => await run(id), tell);
   }
 };
 
-const moveTo = (move: () => void) => {
-  move();
+const apply = (event: StateEvent) => {
+  const before = state;
+  state = update(state, event);
+
+  if (state === before) {
+    return false;
+  }
+
   render();
-  followFocus();
+
+  return true;
+};
+
+const applyAndFollow = (event: StateEvent) => {
+  const isChanged = apply(event);
+
+  if (isChanged) {
+    followFocus();
+  }
+
+  return isChanged;
 };
 
 const split = (direction: "horizontal" | "vertical", blockId?: string) => {
@@ -208,28 +227,18 @@ const split = (direction: "horizontal" | "vertical", blockId?: string) => {
     const [first] = added ?? [];
 
     if (first !== undefined) {
-      moveTo(() => {
-        selection.focus(first);
-      });
+      applyAndFollow({ blockId: first, kind: "blockFocused" });
     }
   });
 };
 
 const step = (offset: number) => {
-  const current = session;
-
-  if (current !== null) {
-    moveTo(() => {
-      selection.step(current, offset);
-    });
-  }
+  applyAndFollow({ offset, kind: "focusStepped" });
 };
 
 const toggleZoom = (blockId: string | null) => {
   if (blockId !== null) {
-    moveTo(() => {
-      selection.toggleZoom(blockId);
-    });
+    applyAndFollow({ blockId, kind: "zoomToggled" });
   }
 };
 
@@ -265,9 +274,7 @@ const createTab = (tabId: string) => {
   item.append(select, close);
 
   select.addEventListener("click", () => {
-    moveTo(() => {
-      selection.select(tabId);
-    });
+    applyAndFollow({ tabId, kind: "tabSelected" });
   });
   close.addEventListener("click", () => {
     inSession(
@@ -282,12 +289,10 @@ const createTab = (tabId: string) => {
   return { close, item, select };
 };
 
-const renderTabs = () => {
-  const tabs = (session?.tabs ?? []).map((each) => selection.own(each));
+const renderTabs = ({ isConnected, tabs }: View) => {
   const hasTabs = tabs.length > 1;
   ui.bar.hidden = !hasTabs && appearance.panes.hasHeaders;
   root.classList.toggle("has-tabs", hasTabs);
-  const activeId = activeTab()?.id;
 
   for (const [id, { item }] of tabItems) {
     if (!tabs.some((tab) => tab.id === id)) {
@@ -296,16 +301,16 @@ const renderTabs = () => {
     }
   }
 
-  for (const [index, tab] of tabs.entries()) {
-    const created = tabItems.get(tab.id) ?? createTab(tab.id);
+  for (const [index, { id, isCurrent, name }] of tabs.entries()) {
+    const created = tabItems.get(id) ?? createTab(id);
     const { close, item, select } = created;
-    const name = tabName(tab, titles);
-    tabItems.set(tab.id, created);
+    tabItems.set(id, created);
     select.textContent = name;
     select.title = name;
+    close.disabled = !isConnected;
     close.setAttribute("aria-label", `Close tab ${name}`);
 
-    if (tab.id === activeId) {
+    if (isCurrent) {
       select.setAttribute("aria-current", "page");
     } else {
       select.removeAttribute("aria-current");
@@ -343,7 +348,7 @@ const runPaneAction = (action: PaneAction, blockId: string) => {
   runners[action]();
 };
 
-const paneFor = (sessionId: string, { blockId }: Placement) => {
+const paneFor = (sessionId: string, blockId: string) => {
   const existing = panes.get(blockId);
 
   if (existing !== undefined) {
@@ -362,8 +367,7 @@ const paneFor = (sessionId: string, { blockId }: Placement) => {
     },
     onFocus: () => {
       if (activeTab()?.focusedId !== blockId) {
-        selection.focus(blockId);
-        render();
+        apply({ blockId, kind: "blockFocused" });
       }
     },
     onInputLost: () => {
@@ -381,15 +385,11 @@ const paneFor = (sessionId: string, { blockId }: Placement) => {
 
 const percent = (fraction: number) => `${fraction * 100}%`;
 
-const renderPanes = () => {
-  const tab = activeTab();
-  const placed = tab === null ? [] : placePanes(tab);
-  const terminals = placed.filter((placement) => placement.isTerminal);
-  const shown = new Set(terminals.map((placement) => placement.blockId));
-  const alive = new Set(session?.tabs.flatMap(blocksIn));
+const renderPanes = (view: View) => {
+  const shown = new Set(view.panes.map((pane) => pane.blockId));
 
   for (const [id, pane] of panes) {
-    if (!alive.has(id)) {
+    if (!view.blockIds.has(id)) {
       pane.dispose();
       panes.delete(id);
     } else if (!shown.has(id)) {
@@ -399,54 +399,47 @@ const renderPanes = () => {
     }
   }
 
-  if (session !== null && tab !== null) {
-    const isAlone = blocksIn(tab).length < 2;
-
-    for (const placement of terminals) {
-      const pane = paneFor(session.id, placement);
-      const [x, y, width, height] = placement.rect;
-      const title = titles.get(placement.blockId);
+  if (state.session !== null) {
+    for (const {
+      blockId,
+      isFloating,
+      isFocused,
+      name,
+      rect,
+      title,
+      z,
+    } of view.panes) {
+      const pane = paneFor(state.session.id, blockId);
+      const [x, y, width, height] = rect;
       const { style } = pane.element;
       style.setProperty("--height", percent(height));
       style.setProperty("--left", percent(x));
       style.setProperty("--top", percent(y));
       style.setProperty("--width", percent(width));
-      style.zIndex = String(placement.z);
+      style.zIndex = String(z);
 
-      if (title !== undefined) {
+      if (title !== null) {
         pane.setTitle(title);
       }
 
-      pane.setAlone(isAlone);
+      pane.setAlone(view.isAlone);
       pane.element.hidden = false;
-      pane.element.classList.toggle("floating", placement.isFloating);
-      pane.element.classList.toggle(
-        "focused",
-        terminals.length > 1 && placement.blockId === tab.focusedId
-      );
-      pane.element.setAttribute("aria-label", paneName(placement.label, title));
+      pane.element.classList.toggle("floating", isFloating);
+      pane.element.classList.toggle("focused", isFocused);
+      pane.element.setAttribute("aria-label", name);
       pane.setActive(isSeen());
     }
   }
 
-  ui.empty.hidden = tab !== null || isOpening;
-};
-
-const renderControls = () => {
-  const isConnected = rex.isConnected();
-  const canSplit = isConnected && activeTab() !== null;
-  ui.emptyNew.disabled = !isConnected;
-  ui.newTab.disabled = !isConnected;
-  ui.splitDown.disabled = !canSplit;
-  ui.splitRight.disabled = !canSplit;
-
-  for (const { close } of tabItems.values()) {
-    close.disabled = !isConnected;
-  }
-
   for (const pane of panes.values()) {
-    pane.setConnected(isConnected);
+    pane.setConnected(view.isConnected);
   }
+
+  ui.empty.hidden = !view.isEmpty;
+  ui.emptyNew.disabled = !view.isConnected;
+  ui.newTab.disabled = !view.isConnected;
+  ui.splitDown.disabled = !view.canSplit;
+  ui.splitRight.disabled = !view.canSplit;
 };
 
 const followFocus = () => {
@@ -462,51 +455,33 @@ const followFocus = () => {
 };
 
 const render = () => {
-  renderTabs();
-  renderPanes();
-  renderControls();
+  const view = viewOf(state);
+  renderTabs(view);
+  renderPanes(view);
 };
 
-const lookUpPrograms = async (sessionId: string) => {
-  const unknown = (session?.tabs ?? [])
+const lookUpPrograms = (sessionId: string) => {
+  const unknown = (state.session?.tabs ?? [])
     .flatMap(blocksIn)
-    .filter((id) => id !== "" && !titles.has(id));
+    .filter((id) => id !== "" && !state.titles.has(id));
 
-  await Promise.allSettled(
-    unknown.map(async (blockId) => {
-      const process = processFrom(
-        await call("com.superlogical.terminal.process", {
-          args: {},
-          block_id: blockId,
-          session_id: sessionId,
-        })
-      );
+  for (const blockId of unknown) {
+    void act(async () => {
+      const answer = await call("com.superlogical.terminal.process", {
+        args: {},
+        block_id: blockId,
+        session_id: sessionId,
+      });
 
-      home = process.home ?? home;
-      titles.set(blockId, titleFrom(process, home));
-    })
-  );
-  render();
-};
-
-const show = (next: Session) => {
-  const held = session;
-  session = newerSession(session, next);
-
-  if (session === held) {
-    return;
+      apply({ blockId, kind: "programRead", process: processFrom(answer) });
+    }, tellUnlessFromRex);
   }
-
-  render();
-  followFocus();
-  void act(async () => {
-    await lookUpPrograms(next.id);
-  });
 };
 
-const forget = () => {
-  session = null;
-  render();
+const show = (session: Session) => {
+  if (applyAndFollow({ session, kind: "sessionRead" })) {
+    lookUpPrograms(session.id);
+  }
 };
 
 const addTab = async (sessionId: string) => {
@@ -517,31 +492,26 @@ const addTab = async (sessionId: string) => {
   });
 
   if (added !== undefined && added !== null) {
-    moveTo(() => {
-      selection.select(added);
-    });
+    applyAndFollow({ kind: "tabSelected", tabId: added });
   }
 };
 
 const attach = async () => {
   const sessionId = await findSession();
 
-  if (session !== null && session.id !== sessionId) {
-    forget();
+  if (state.session !== null && state.session.id !== sessionId) {
+    apply({ kind: "sessionLost" });
   }
 
   const { view } = await call("session.attach", { session_id: sessionId });
   const attached = sessionFrom(view);
+  const { isOpening } = state;
   show(attached);
 
-  if (isOpening) {
-    isOpening = false;
-
-    if (attached.tabs.length === 0) {
-      void act(async () => {
-        await addTab(sessionId);
-      });
-    }
+  if (isOpening && attached.tabs.length === 0) {
+    void act(async () => {
+      await addTab(sessionId);
+    });
   }
 };
 
@@ -557,13 +527,13 @@ const attachment = createAttachment({
 });
 
 const newTerminal = () => {
-  if (session === null) {
+  if (state.session === null) {
     attachment.start();
 
     return;
   }
 
-  const { id } = session;
+  const { id } = state.session;
   void act(async () => {
     await addTab(id);
   }, tell);
@@ -573,6 +543,8 @@ let refreshing = false;
 let stale = false;
 
 const fetchView = async () => {
+  const { session } = state;
+
   if (!stale || session === null) {
     refreshing = false;
 
@@ -590,7 +562,7 @@ const fetchView = async () => {
     }
 
     if (error instanceof RexError && error.code === "session_not_found") {
-      forget();
+      apply({ kind: "sessionLost" });
     } else {
       report(error);
     }
@@ -645,13 +617,13 @@ const handleEvent = (event: RexEvent) => {
     return;
   }
 
-  if (event.sessionId !== session?.id) {
+  if (event.sessionId !== state.session?.id) {
     return;
   }
 
   if (event.kind === "program") {
-    titles.set(event.blockId, titleFrom(event.process, home));
-    render();
+    const { blockId, process } = event;
+    apply({ blockId, process, kind: "programRead" });
   } else {
     refresh();
   }
@@ -673,7 +645,7 @@ ui.splitDown.addEventListener("click", () => {
   split("vertical");
 });
 
-document.addEventListener("visibilitychange", renderPanes);
+document.addEventListener("visibilitychange", render);
 
 rex.start({
   onEvent: (received) => {
@@ -686,7 +658,7 @@ rex.start({
   onStatus: (status) => {
     ui.connection.hidden = status === "connected";
     ui.connection.textContent = CONNECTION_TEXT[status];
-    renderControls();
+    apply({ isConnected: status === "connected", kind: "connectionChanged" });
 
     if (status !== "connected") {
       attachment.stop();

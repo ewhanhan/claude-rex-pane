@@ -1,106 +1,100 @@
 import { terminalsIn } from "./layout.ts";
-import type { Session, ShownTab, Tab } from "./state.ts";
+import type { Selection, Session, ShownTab, Tab } from "./state.ts";
 
-interface Shown {
-  readonly id: string;
-  readonly index: number;
-}
+export const focusBlock = (selection: Selection, blockId: string) =>
+  ({
+    ...selection,
+    recent: [blockId, ...selection.recent.filter((id) => id !== blockId)],
+  }) satisfies Selection;
+
+export const selectTab = (selection: Selection, tabId: string) =>
+  ({ ...selection, wanted: tabId }) satisfies Selection;
+
+export const toggleZoom = (selection: Selection, blockId: string) => {
+  const zoomed = new Set(selection.zoomed);
+
+  if (!zoomed.delete(blockId)) {
+    zoomed.add(blockId);
+  }
+
+  return { ...focusBlock(selection, blockId), zoomed } satisfies Selection;
+};
+
+/** Gives a tab the pane's focus and zoom in place of Rex's. */
+export const own = ({ recent, zoomed }: Selection, tab: Tab) => {
+  const terminals = terminalsIn(tab);
+
+  const focusedId =
+    recent.find((id) => terminals.includes(id)) ?? tab.focusedId;
+
+  const zoomedId =
+    terminals.find((id) => id === focusedId && zoomed.has(id)) ?? null;
+
+  return { ...tab, focusedId, zoomedId } satisfies ShownTab;
+};
+
+export const currentTab = (selection: Selection, session: Session | null) => {
+  const tab = session?.tabs.find((each) => each.id === selection.shown?.id);
+
+  return tab === undefined ? null : own(selection, tab);
+};
+
+export const stepFocus = (
+  selection: Selection,
+  session: Session,
+  offset: number
+) => {
+  const tab = currentTab(selection, session);
+  const terminals = tab === null ? [] : terminalsIn(tab);
+  const from = terminals.indexOf(tab?.focusedId ?? "");
+  const next = terminals.at((from + offset) % terminals.length);
+
+  return next === undefined ? selection : focusBlock(selection, next);
+};
+
+const pick = ({ shown, wanted }: Selection, { activeTabId, tabs }: Session) => {
+  const withId = (id: string | null | undefined) =>
+    tabs.find((tab) => tab.id === id);
+
+  const initial =
+    shown === null
+      ? withId(activeTabId)
+      : tabs[Math.min(shown.index, tabs.length - 1)];
+
+  return withId(wanted) ?? withId(shown?.id) ?? initial ?? tabs[0];
+};
 
 /**
- * The pane's own tab, focus and zoom. Rex keeps one of each per session, so
- * changing Rex's would also move every other app that shows the session.
+ * Brings the selection in line with the session. A closed tab gives way to its
+ * neighbor. Zoom ends when the focus moves. The first focus of a tab comes from
+ * Rex, and then stays the pane's own.
  */
-export const createSelection = () => {
-  const zoomed = new Set<string>();
-  let recent: readonly string[] = [];
-  let shown: Shown | null = null;
-  let wanted: string | null = null;
+export const settle = (selection: Selection, session: Session | null) => {
+  if (session === null) {
+    return { ...selection, shown: null, wanted: null } satisfies Selection;
+  }
 
-  const focus = (blockId: string) => {
-    recent = [blockId, ...recent.filter((id) => id !== blockId)];
-  };
+  const tab = pick(selection, session);
 
-  const own = (tab: Tab) => {
-    const terminals = terminalsIn(tab);
+  if (tab === undefined) {
+    return selection;
+  }
 
-    const focusedId =
-      recent.find((id) => terminals.includes(id)) ?? tab.focusedId;
+  const { recent, wanted, zoomed } = selection;
+  const { focusedId } = own(selection, tab);
+  const terminals = terminalsIn(tab);
 
-    const zoomedId =
-      terminals.find((id) => id === focusedId && zoomed.has(id)) ?? null;
-
-    return { ...tab, focusedId, zoomedId } satisfies ShownTab;
-  };
-
-  const pick = ({ activeTabId, tabs }: Session) => {
-    const withId = (id: string | null | undefined) =>
-      tabs.find((tab) => tab.id === id);
-
-    const initial =
-      shown === null
-        ? withId(activeTabId)
-        : tabs[Math.min(shown.index, tabs.length - 1)];
-
-    return withId(wanted) ?? withId(shown?.id) ?? initial ?? tabs[0];
-  };
-
-  const settle = (tab: Tab) => {
-    const settled = own(tab);
-
-    for (const id of terminalsIn(tab)) {
-      if (id !== settled.focusedId) {
-        zoomed.delete(id);
-      } else if (!recent.includes(id)) {
-        recent = [...recent, id];
-      }
-    }
-
-    return settled;
-  };
-
-  const tabOf = (session: Session | null) => {
-    if (session === null) {
-      shown = null;
-      wanted = null;
-
-      return null;
-    }
-
-    const tab = pick(session);
-
-    if (tab === undefined) {
-      return null;
-    }
-
-    shown = { id: tab.id, index: session.tabs.indexOf(tab) };
-    wanted = wanted === tab.id ? null : wanted;
-
-    return settle(tab);
-  };
+  const isFirstFocus =
+    focusedId !== null &&
+    terminals.includes(focusedId) &&
+    !recent.includes(focusedId);
 
   return {
-    focus,
-    own,
-    tabOf,
-    select: (tabId: string) => {
-      wanted = tabId;
-    },
-    step: (session: Session, offset: number) => {
-      const tab = tabOf(session);
-      const terminals = tab === null ? [] : terminalsIn(tab);
-      const from = terminals.indexOf(tab?.focusedId ?? "");
-      const next = terminals.at((from + offset) % terminals.length);
-
-      if (next !== undefined) {
-        focus(next);
-      }
-    },
-    toggleZoom: (blockId: string) => {
-      focus(blockId);
-
-      if (!zoomed.delete(blockId)) {
-        zoomed.add(blockId);
-      }
-    },
-  };
+    recent: isFirstFocus ? [...recent, focusedId] : recent,
+    shown: { id: tab.id, index: session.tabs.indexOf(tab) },
+    wanted: wanted === tab.id ? null : wanted,
+    zoomed: new Set(
+      [...zoomed].filter((id) => id === focusedId || !terminals.includes(id))
+    ),
+  } satisfies Selection;
 };

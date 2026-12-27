@@ -1,4 +1,4 @@
-import type { Title } from "./core/title.ts";
+import type { Title } from "./core/state.ts";
 import { createFeed } from "./feed.ts";
 import type { ChannelHandlers } from "./feed.ts";
 import { PIECE_BYTES, readHistory } from "./history.ts";
