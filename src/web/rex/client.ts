@@ -1,14 +1,14 @@
 import type { z } from "zod";
 
-import { controlFrame, resultSchemas, UNREADABLE } from "./api.ts";
+import { controlFrame, resultSchemas, UNREADABLE } from "../api.ts";
 import type {
   controlMessage,
   RexMethod,
   RexParams,
   ServerEvent,
-} from "./api.ts";
+} from "../api.ts";
+import { RexError } from "./errors.ts";
 
-const DELAYS = [250, 500, 1000, 2000, 4000];
 const API_REVISION = 40;
 
 const CLIENT = {
@@ -19,51 +19,6 @@ const CLIENT = {
 };
 
 export type ConnectionStatus = "connected" | "connecting" | "reconnecting";
-
-/**
- * Two codes are the page's own. `disconnected` means that the connection was
- * down or dropped, so Rex may or may not have received the request. `unreadable`
- * means that Rex answered, but the page can't read the answer.
- */
-export class RexError extends Error {
-  readonly code: string;
-
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = "RexError";
-    this.code = code;
-  }
-}
-
-export const retryLater = (run: () => void, attempt: number) => {
-  const pending = new AbortController();
-  const { signal } = pending;
-
-  const fire = () => {
-    pending.abort();
-    run();
-  };
-
-  const timer = setTimeout(fire, DELAYS[Math.min(attempt, DELAYS.length - 1)]);
-
-  signal.addEventListener("abort", () => {
-    clearTimeout(timer);
-  });
-  addEventListener("online", fire, { signal });
-  document.addEventListener(
-    "visibilitychange",
-    () => {
-      if (document.visibilityState === "visible") {
-        fire();
-      }
-    },
-    { signal }
-  );
-
-  return () => {
-    pending.abort();
-  };
-};
 
 type Response = Extract<z.infer<typeof controlMessage>, { type: "response" }>;
 

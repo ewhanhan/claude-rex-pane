@@ -9,7 +9,7 @@ import {
 
 import { createFeed } from "./feed.ts";
 import type { ChannelHandlers, FeedStatus } from "./feed.ts";
-import { RexError } from "./rex.ts";
+import { RexError } from "./rex/errors.ts";
 
 const NONCE = 7n;
 

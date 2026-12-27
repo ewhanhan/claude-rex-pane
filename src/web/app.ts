@@ -11,19 +11,21 @@ import { newerSession } from "./core/state.ts";
 import type { Session } from "./core/state.ts";
 import { paneName, tabName, titleFrom } from "./core/title.ts";
 import type { Title } from "./core/title.ts";
-import { find, nextEvent } from "./dom.ts";
 import { loadAppearance } from "./look.ts";
 import { createMemory } from "./memory.ts";
 import { createPane } from "./pane.ts";
 import type { Pane, PaneAction } from "./pane.ts";
-import { createRex, openControlSocket, retryLater, RexError } from "./rex.ts";
-import type { ConnectionStatus } from "./rex.ts";
 import { createAttachment } from "./rex/attachment.ts";
+import { createRex, openControlSocket } from "./rex/client.ts";
+import type { ConnectionStatus } from "./rex/client.ts";
+import { RexError } from "./rex/errors.ts";
 import { eventFrom, processFrom, sessionFrom } from "./rex/from-protocol.ts";
 import type { RexEvent } from "./rex/from-protocol.ts";
-import { listenForShortcuts } from "./shortcuts.ts";
-import type { ShortcutAction } from "./shortcuts.ts";
 import { applyTheme } from "./theme.ts";
+import { find, nextEvent } from "./ui/dom.ts";
+import { retryLater } from "./ui/retry.ts";
+import { listenForShortcuts } from "./ui/shortcuts.ts";
+import type { ShortcutAction } from "./ui/shortcuts.ts";
 
 const CONNECTION_TEXT: Record<ConnectionStatus, string> = {
   connected: "",

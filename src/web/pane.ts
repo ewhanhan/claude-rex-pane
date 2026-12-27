@@ -1,14 +1,14 @@
 import type { Title } from "./core/title.ts";
-import { find } from "./dom.ts";
 import { createFeed } from "./feed.ts";
 import type { ChannelHandlers } from "./feed.ts";
 import { PIECE_BYTES, readHistory } from "./history.ts";
-import { retryLater } from "./rex.ts";
-import type { Call } from "./rex.ts";
+import type { Call } from "./rex/client.ts";
 import { createInputQueue } from "./rex/input-queue.ts";
 import { createTerminal } from "./terminal.ts";
 import type { Look } from "./terminal.ts";
 import { followTheme, toRexTheme } from "./theme.ts";
+import { find } from "./ui/dom.ts";
+import { retryLater } from "./ui/retry.ts";
 
 const SUBPROTOCOL = "rex.data.terminal.v1";
 const RESIZE_DELAY_MS = 80;

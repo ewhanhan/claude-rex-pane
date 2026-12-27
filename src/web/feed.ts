@@ -1,5 +1,5 @@
 import type { StreamMessage, ThemeMessage } from "./api.ts";
-import { RexError } from "./rex.ts";
+import { RexError } from "./rex/errors.ts";
 import { readWelcome, resumeHello, ticketHello } from "./rex/handshake.ts";
 import { createStreamParser } from "./stream.ts";
 

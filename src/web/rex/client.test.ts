@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createRex } from "./rex.ts";
+import { createRex } from "./client.ts";
 
 type Handlers = Parameters<Parameters<typeof createRex>[0]["connect"]>[0];
 

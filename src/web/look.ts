@@ -1,6 +1,6 @@
 import { appearanceSchema } from "../shared/appearance.ts";
 import { ROUTES } from "../shared/page-protocol.ts";
-import { find } from "./dom.ts";
+import { find } from "./ui/dom.ts";
 
 const RECHECK_MS = 1000;
 

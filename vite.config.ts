@@ -22,6 +22,8 @@ const bundle = {
   platform: "node",
 } as const;
 
+const onlyShared = ["../**", "!../../shared/*"];
+
 const unsafeHtml = [
   "innerHTML",
   "outerHTML",
@@ -104,15 +106,31 @@ export default defineConfig({
             {
               patterns: [
                 {
+                  group: [...onlyShared, "@xterm/*", "zod", "zod/*"],
+                  message:
+                    "core takes plain data. Convert it first, or pass it in.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["src/web/ui/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
                   group: [
-                    "../**",
-                    "!../../shared/*",
+                    ...onlyShared,
+                    "!../core/*",
                     "@xterm/*",
                     "zod",
                     "zod/*",
                   ],
-                  message:
-                    "core takes plain data. Convert it first, or pass it in.",
+                  message: "ui must not know Rex or the terminal.",
                 },
               ],
             },
@@ -128,8 +146,7 @@ export default defineConfig({
               patterns: [
                 {
                   group: [
-                    "../**",
-                    "!../../shared/*",
+                    ...onlyShared,
                     "!../api.ts",
                     "!../core/*",
                     "@xterm/*",
