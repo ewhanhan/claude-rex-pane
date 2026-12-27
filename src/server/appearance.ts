@@ -57,6 +57,17 @@ const rexTheme = z
     return { id, theme };
   });
 
+const rexThemes = z.array(rexTheme.nullable().catch(null));
+
+/** Reads the themes in Rex's `themes.json`, and skips one it can't read. */
+export const parseThemes = (json: string) => {
+  const themes = rexThemes.parse(JSON.parse(json));
+
+  return new Map(
+    themes.filter((entry) => entry !== null).map(({ id, theme }) => [id, theme])
+  );
+};
+
 const flag = z.enum(["0", "1"]).transform((value) => value === "1");
 
 const settings = {
@@ -111,9 +122,7 @@ const readThemes = async () => {
   const found = files.find((file) => file.status === "fulfilled");
 
   try {
-    const themes = z.array(rexTheme).parse(JSON.parse(found?.value ?? "[]"));
-
-    return new Map(themes.map(({ id, theme }) => [id, theme]));
+    return parseThemes(found?.value ?? "[]");
   } catch {
     return new Map<string, Theme>();
   }
