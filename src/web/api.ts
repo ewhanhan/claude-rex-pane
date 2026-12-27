@@ -1,7 +1,5 @@
 import { z } from "zod";
 
-z.config({ jitless: true });
-
 export const jsonText = z.string().transform((text, context) => {
   try {
     const value: unknown = JSON.parse(text);

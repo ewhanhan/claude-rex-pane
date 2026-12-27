@@ -1,3 +1,4 @@
+import "./zod-without-eval.ts";
 import { ROUTES } from "../shared/page-protocol.ts";
 import type { AddressField } from "../shared/page-protocol.ts";
 import { reloadOnNewAddress, takeAddress } from "./address.ts";
