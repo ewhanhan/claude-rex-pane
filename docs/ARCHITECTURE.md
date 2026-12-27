@@ -68,7 +68,7 @@ Keep `bench` and `src/server` in separate configs. `bench` loads the types of xt
 
 Change these with care, because something outside the program relies on each one.
 
-- **Rex's protocol.** Rex owns it. `src/web/api.ts` describes its messages, and `src/web/rex.ts` names the API revision. `src/web/rex/from-protocol.ts` turns its answers and events into the page's own types. `src/web/rex/handshake.ts` and `src/web/stream.ts` know the layout of the data socket's bytes.
+- **Rex's protocol.** Rex owns it. `src/web/api.ts` describes its messages, and `src/web/rex/client.ts` names the API revision. `src/web/rex/from-protocol.ts` turns its answers and events into the page's own types. `src/web/rex/handshake.ts` and `src/web/stream.ts` know the layout of the data socket's bytes.
 - **The agreements between the three programs.** These are the greeting line, the fields in the page's address, and the routes of the page server. `src/shared/page-protocol.ts` defines them. The programs ship together, so one change can update every side.
 - **The remembered sessions.** The page server writes one `.session` file for each folder. The file's name is the SHA-256 hash of the folder's path, and its content is the session's ID. These files outlive a release, so a new version must still read the old ones.
 
@@ -76,7 +76,7 @@ Nothing else is a boundary. In particular, `PluginState["rex-pane"]` in `plugin/
 
 ## Folders inside the page
 
-The page is moving to four folders. `core` has all of its files. `rex` has `attachment.ts`, `from-protocol.ts`, `handshake.ts`, and `input-queue.ts`. `terminal` and `ui` don't exist yet.
+The page is moving to four folders. `core` and `ui` have all of their files except `ui/pane.ts`. `rex` still misses `protocol.ts`, `feed.ts`, `stream.ts`, and `history.ts`. `terminal` doesn't exist yet. The files that haven't moved are in `src/web`.
 
 | Folder | Holds | Must not import |
 | --- | --- | --- |
@@ -87,13 +87,22 @@ The page is moving to four folders. `core` has all of its files. `rex` has `atta
 
 `app.ts` stays the entry. It creates the parts, connects them, and runs their effects.
 
+What happens in the page goes around in one direction:
+
+1. Rex or the person causes an event.
+2. `core/update.ts` makes the next state from the event.
+3. `core/view.ts` says what to show for that state.
+4. `ui` draws it.
+
+`app.ts` imports `zod-without-eval.ts` before anything else. The page's security policy blocks `eval`, and zod tries it unless this setting comes before the first schema.
+
 Three rules explain the split:
 
 - `core` gets all of its input as plain data and does no I/O. You can then test it without a browser.
 - `rex` converts Rex's types to the types in `core`. A change to Rex's protocol should stop there.
 - A read never changes state. Only an event does.
 
-The lint rules in `vite.config.ts` check the imports of `core` and `rex`. They also keep the clock and random numbers out of `core`. Rex calls a tab a window. The page says tab everywhere except in its calls to Rex.
+The lint rules in `vite.config.ts` check the imports of `core`, `rex`, and `ui`. They also keep the clock and random numbers out of `core`. Rex calls a tab a window. The page says tab everywhere except in its calls to Rex.
 
 ## Agreed file names
 
@@ -101,11 +110,11 @@ These are the names to use when a file moves or splits. A name under "New" joins
 
 | Folder | Files |
 | --- | --- |
-| `src/web/core` | `state.ts`, `selection.ts`, `layout.ts`, `title.ts`, `session-finder.ts`, `color-scheme.ts` |
-| `src/web/rex` | `protocol.ts`, `from-protocol.ts`, `client.ts`, `errors.ts`, `attachment.ts`, `handshake.ts`, `feed.ts`, `stream.ts`, `history.ts`, `input-queue.ts` |
+| `src/web/core` | `state.ts`, `update.ts`, `view.ts`, `selection.ts`, `layout.ts`, `title.ts`, `session-finder.ts`, `color-scheme.ts`, `coalesce.ts` |
+| `src/web/rex` | `protocol.ts`, `from-protocol.ts`, `client.ts`, `commands.ts`, `errors.ts`, `attachment.ts`, `handshake.ts`, `feed.ts`, `stream.ts`, `history.ts`, `input-queue.ts` |
 | `src/web/terminal` | `terminal.ts`, `xterm-theme.ts`, `blink.ts`, `prompt.ts`, `replies.ts`, `probe.ts` |
-| `src/web/ui` | `tabs.ts`, `pane.ts`, `notice.ts`, `shortcuts.ts`, `page-theme.ts`, `retry.ts`, `dom.ts` |
-| `src/web` | `app.ts`, `page-server-client.ts` |
+| `src/web/ui` | `tabs.ts`, `panes.ts`, `pane.ts`, `notice.ts`, `shortcuts.ts`, `page-theme.ts`, `retry.ts`, `dom.ts` |
+| `src/web` | `app.ts`, `page-server-client.ts`, `zod-without-eval.ts` |
 | `src/server` | New: `routes.ts`, `proxy.ts`, `rex-settings.ts` |
 
 Keep the names `app.ts`, `server.ts`, and `register.ts` for the entries. The build and launch paths depend on them.
@@ -126,14 +135,10 @@ After an `await` in the feed, check that the connection is still the current one
 
 Remove an entry when you fix it.
 
-- `src/web/app.ts` holds the state, decides what to show, edits the DOM, and calls Rex.
 - `src/web/terminal.ts` and `src/web/theme.ts` use the format of Rex's theme messages directly.
-- `src/web/core/state.ts` has only the types and one comparison. `src/web/app.ts` still holds the state itself and the events that change it.
 - `src/web/pane.ts` builds a pane's frame, opens its data socket, and calls Rex.
-- `src/web/feed.ts` imports `RexError` from `src/web/rex.ts`, which also opens the control socket.
-- A call to `activeTab` in `src/web/app.ts` can change the current tab, the focus order, and the zoom.
 - The names of the fields in a `/session` request have separate copies in `src/web/memory.ts` and `src/server/server.ts`. The ID of the `appearance` element has copies in `src/web/index.html`, `src/web/look.ts`, and `src/server/server.ts`.
 - `src/web/stream.ts` drops a malformed message and reports nothing.
 - In `src/server/appearance.ts`, one theme that can't be read discards all of them.
 - `src/server/server.test.ts` starts the real page server, which reads the Rex settings of whoever runs the test.
-- No lint rule checks the imports of `terminal` and `ui`. Add one when they exist. The rule for `rex` still allows `src/web/api.ts`, until that file moves to `src/web/rex/protocol.ts`.
+- No lint rule checks the imports of `terminal`. Add one when it exists. The rule for `rex` still allows `src/web/api.ts`, until that file moves to `src/web/rex/protocol.ts`.

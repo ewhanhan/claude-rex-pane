@@ -228,7 +228,7 @@ Expected: a failure before `show` renders the empty state and leaves a way to re
 
 ## 18. Split, new tab, and close are dropped while Rex is disconnected
 
-Fixed on 2026-12-26, with the second choice in the last line. `renderControls` in `src/web/app.ts` disables these buttons while the page is disconnected. The split shortcuts show a notice instead, and so does an action that loses the connection before Rex answers. The page never saves an action for later, because it could surprise the person. The rest of this entry describes the old code.
+Fixed on 2026-12-26, with the second choice in the last line. `src/web/core/view.ts` says when the page is connected, and `src/web/ui` disables these buttons while it isn't. The split shortcuts show a notice instead, and so does an action that loses the connection before Rex answers. The page never saves an action for later, because it could surprise the person. The rest of this entry describes the old code.
 
 `src/web/rex.ts` `call` (lines 139–141) throws `RexError` code `disconnected` before sending when `welcomed` is false. `report` (`src/web/app.ts` lines 135–138) ignores that code. Nothing stores the RPC. The next welcome only runs `connect`. The status text changes. The buttons stay enabled.
 
@@ -272,13 +272,15 @@ Expected: bar and underline cursors blink, or the hidden phase clears the paint 
 
 ## 22. Every applied session view renders all panes twice
 
-Still present. `src/web/app.ts` `show` (line 497) calls `render`. `lookUpPrograms` (line 486) calls `render` again after `Promise.allSettled`, including when `unknown` is empty and no title was fetched.
+Fixed on 2026-12-26. In `src/web/app.ts`, `lookUpPrograms` draws again only for a program that it reads. The rest of this entry describes the old code.
+
+`src/web/app.ts` `show` (line 497) calls `render`. `lookUpPrograms` (line 486) calls `render` again after `Promise.allSettled`, including when `unknown` is empty and no title was fetched.
 
 Expected: the second render runs only when a title changed.
 
 ## 23. Closed terminals stay in the title map
 
-Still present. `src/web/app.ts` `renderPanes` (line 404) calls `pane.dispose` and `panes.delete`. It does not delete `titles`. The writers are `titles.set` in `lookUpPrograms` (line 483) and the process-changed handler (line 634).
+Still present. `readProgram` in `src/web/core/update.ts` adds to `titles`, and nothing removes a title from it.
 
 Expected: a block id that is gone is removed from `titles`.
 

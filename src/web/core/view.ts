@@ -4,7 +4,7 @@ import { currentTab, own } from "./selection.ts";
 import type { ShownTab, State, Title } from "./state.ts";
 import { paneName, tabName } from "./title.ts";
 
-export interface TabView {
+interface TabView {
   readonly id: string;
   readonly isCurrent: boolean;
   readonly name: string;
