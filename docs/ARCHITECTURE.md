@@ -60,6 +60,7 @@ Keep `bench` and `src/server` in separate configs. `bench` loads the types of xt
 - Claude's Browser tools must not touch the Rex tab, because they could type into the user's shell. `src/mod/guard.ts` refuses those calls. The mod also refuses a call when that check fails.
 - The page sends input only while it is attached to the session. Rex refuses input on a connection that isn't attached. Until then the page keeps typed keys. It never keeps mouse input, because a late click could land on something else.
 - The page never sends a key twice, because that could run a command twice.
+- While Rex is disconnected, the buttons that need Rex are disabled. A shortcut that needs Rex shows a notice. The page never saves the action for later, because a pane that closes by itself could surprise the person. Zoom, focus, and the current tab belong to the page, so they still work.
 - The page never sends the rest of a line when a piece may be missing. If a write fails, it discards what the person types until the page is attached again and the person has paused for a second. It also shows a notice. Otherwise `rm -rf ./build` could run as `rm -rf /build`.
 - The page server never passes the token, cookies, or the `Origin` header on to Rex.
 

@@ -56,9 +56,10 @@ describe(createRex, () => {
   it("sends nothing before Rex's welcome", async () => {
     const { rex, sent } = createWorld();
 
-    await expect(rex.call("session.list", {})).rejects.toMatchObject({
-      code: "disconnected",
-    });
+    const request = rex.call("session.list", {});
+
+    await expect(request).rejects.toMatchObject({ code: "disconnected" });
+    await expect(request).rejects.toThrow("nothing changed");
     expect(sent).toStrictEqual([]);
   });
 
@@ -93,6 +94,7 @@ describe(createRex, () => {
     drop();
 
     await expect(request).rejects.toMatchObject({ code: "disconnected" });
+    await expect(request).rejects.toThrow("Check whether the change was made");
     expect(rex.isConnected()).toBeFalsy();
     expect(events).toStrictEqual([
       "connecting",

@@ -60,6 +60,10 @@ button:disabled {
   cursor: default;
 }
 
+.pane-header button:disabled {
+  pointer-events: none;
+}
+
 button:focus-visible,
 a:focus-visible {
   outline: 2px solid var(--accent);
@@ -165,6 +169,7 @@ a:focus-visible {
   border-radius: 10px;
   background: var(--background);
   overflow: hidden;
+  anchor-scope: --pane-actions;
 }
 
 .compact .pane {
@@ -218,6 +223,7 @@ a:focus-visible {
 }
 
 .pane-actions {
+  anchor-name: --pane-actions;
   display: flex;
   color: var(--muted);
 }
@@ -250,12 +256,17 @@ a:focus-visible {
 .pane-status {
   position: absolute;
   top: 4px;
-  right: 8px;
+  right: anchor(--pane-actions left, 8px);
   z-index: 10;
   margin: 0;
   padding: 0 6px;
   border-radius: 4px;
   background: var(--raised);
+  pointer-events: none;
+}
+
+.has-headers .pane-status {
+  top: 9px;
 }
 
 .pane-status:empty {

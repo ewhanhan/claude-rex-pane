@@ -66,13 +66,9 @@ const fromBase64Url = (text: string) =>
     (character) => character.codePointAt(0) ?? 0
   );
 
-const PANE_ACTIONS = [
-  "closePane",
-  "newTab",
-  "splitDown",
-  "splitRight",
-  "toggleZoom",
-] as const;
+const REX_ACTIONS = ["closePane", "newTab", "splitDown", "splitRight"] as const;
+
+const PANE_ACTIONS = [...REX_ACTIONS, "toggleZoom"] as const;
 
 export type PaneAction = (typeof PANE_ACTIONS)[number];
 
@@ -87,7 +83,6 @@ const createFrame = () => {
     header: find(".pane-header", HTMLElement, copy),
     program: find(".pane-program", HTMLSpanElement, copy),
     status: find(".pane-status", HTMLParagraphElement, copy),
-    zoom: find('[data-action="toggleZoom"]', HTMLButtonElement, copy),
   };
 };
 
@@ -114,8 +109,7 @@ export const createPane = ({
   onInputLost,
   sessionId,
 }: PaneOptions) => {
-  const { body, element, folder, header, program, status, zoom } =
-    createFrame();
+  const { body, element, folder, header, program, status } = createFrame();
 
   const address = { block_id: blockId, session_id: sessionId };
   const terminal = createTerminal(body, look);
@@ -125,12 +119,14 @@ export const createPane = ({
     terminal.focus();
   });
 
+  const buttonFor = (action: PaneAction) =>
+    find(`[data-action="${action}"]`, HTMLButtonElement, header);
+
+  const zoom = buttonFor("toggleZoom");
+  const needRex = REX_ACTIONS.map(buttonFor);
+
   for (const action of PANE_ACTIONS) {
-    find(
-      `[data-action="${action}"]`,
-      HTMLButtonElement,
-      header
-    ).addEventListener("click", () => {
+    buttonFor(action).addEventListener("click", () => {
       onAction(action);
     });
   }
@@ -316,6 +312,11 @@ export const createPane = ({
     },
     setAlone: (alone: boolean) => {
       zoom.disabled = alone;
+    },
+    setConnected: (isConnected: boolean) => {
+      for (const button of needRex) {
+        button.disabled = !isConnected;
+      }
     },
     setTitle: (title: Title) => {
       program.textContent = title.program;

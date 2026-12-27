@@ -110,13 +110,20 @@ let session: Session | null = null;
 
 const activeTab = () => selection.tabOf(session);
 
+const tell = (error: Error) => {
+  showNotice(error.message);
+};
+
 const report = (error: Error) => {
   if (!(error instanceof RexError && error.code === "disconnected")) {
-    showNotice(error.message);
+    tell(error);
   }
 };
 
-const act = async <Result>(action: () => Promise<Result>) => {
+const act = async <Result>(
+  action: () => Promise<Result>,
+  onError: (error: Error) => void = report
+) => {
   try {
     await action();
   } catch (error) {
@@ -124,7 +131,7 @@ const act = async <Result>(action: () => Promise<Result>) => {
       throw error;
     }
 
-    report(error);
+    onError(error);
   }
 };
 
@@ -172,7 +179,7 @@ let isOpening = true;
 const inSession = <Result>(run: (sessionId: string) => Promise<Result>) => {
   if (session !== null && activeTab() !== null) {
     const { id } = session;
-    void act(async () => await run(id));
+    void act(async () => await run(id), tell);
   }
 };
 
@@ -421,8 +428,23 @@ const renderPanes = () => {
   }
 
   ui.empty.hidden = tab !== null || isOpening;
-  ui.splitRight.disabled = tab === null;
-  ui.splitDown.disabled = tab === null;
+};
+
+const renderControls = () => {
+  const isConnected = rex.isConnected();
+  const canSplit = isConnected && activeTab() !== null;
+  ui.emptyNew.disabled = !isConnected;
+  ui.newTab.disabled = !isConnected;
+  ui.splitDown.disabled = !canSplit;
+  ui.splitRight.disabled = !canSplit;
+
+  for (const { close } of tabItems.values()) {
+    close.disabled = !isConnected;
+  }
+
+  for (const pane of panes.values()) {
+    pane.setConnected(isConnected);
+  }
 };
 
 const followFocus = () => {
@@ -440,6 +462,7 @@ const followFocus = () => {
 const render = () => {
   renderTabs();
   renderPanes();
+  renderControls();
 };
 
 const lookUpPrograms = async (sessionId: string) => {
@@ -541,7 +564,7 @@ const newTerminal = () => {
   const { id } = session;
   void act(async () => {
     await addTab(id);
-  });
+  }, tell);
 };
 
 let refreshing = false;
@@ -661,6 +684,7 @@ rex.start({
   onStatus: (status) => {
     ui.connection.hidden = status === "connected";
     ui.connection.textContent = CONNECTION_TEXT[status];
+    renderControls();
 
     if (status !== "connected") {
       attachment.stop();

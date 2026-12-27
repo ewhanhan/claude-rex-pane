@@ -153,7 +153,10 @@ export const createRex = ({ connect, retry }: RexOptions) => {
 
         for (const request of waiting.values()) {
           request.reject(
-            new RexError("disconnected", "Connection to Rex lost")
+            new RexError(
+              "disconnected",
+              "The connection to Rex dropped before it answered. Check whether the change was made before you try again."
+            )
           );
         }
 
@@ -187,7 +190,10 @@ export const createRex = ({ connect, retry }: RexOptions) => {
     payload: RexParams[Method]
   ) => {
     if (!isConnected()) {
-      throw new RexError("disconnected", "Not connected to Rex");
+      throw new RexError(
+        "disconnected",
+        "Rex wasn't connected, so nothing changed. Try again when the connection is back."
+      );
     }
 
     lastId += 1;

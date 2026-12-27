@@ -228,7 +228,7 @@ Expected: a failure before `show` renders the empty state and leaves a way to re
 
 ## 18. Split, new tab, and close are dropped while Rex is disconnected
 
-Still present for those three actions. Narrowed on 2026-12-26. Zoom and focus are not this bug.
+Fixed on 2026-12-26, with the second choice in the last line. `renderControls` in `src/web/app.ts` disables these buttons while the page is disconnected. The split shortcuts show a notice instead, and so does an action that loses the connection before Rex answers. The page never saves an action for later, because it could surprise the person. The rest of this entry describes the old code.
 
 `src/web/rex.ts` `call` (lines 139–141) throws `RexError` code `disconnected` before sending when `welcomed` is false. `report` (`src/web/app.ts` lines 135–138) ignores that code. Nothing stores the RPC. The next welcome only runs `connect`. The status text changes. The buttons stay enabled.
 
@@ -244,7 +244,9 @@ Expected: split, new tab, and close during a disconnect are retried on the next 
 
 ## 19. The status badge covers Close, Zoom, and Split
 
-Still present. `src/web/styles.css` `.pane-status` lines 250–258. The badge is a later sibling in `src/web/index.html` (the status element after the header actions). `top: 4px; right: 8px; z-index: 10`. The header's right padding is 8px. The header does not put the buttons above that z-index. There is no `pointer-events: none`.
+Fixed on 2026-12-26. In `src/web/styles.css`, `.pane-status` sits at the left edge of the header buttons, through CSS anchor positioning. A pane without a header keeps the badge in its corner. The badge takes no clicks. The rest of this entry describes the old code.
+
+`src/web/styles.css` `.pane-status` lines 250–258. The badge is a later sibling in `src/web/index.html` (the status element after the header actions). `top: 4px; right: 8px; z-index: 10`. The header's right padding is 8px. The header does not put the buttons above that z-index. There is no `pointer-events: none`.
 
 "Connecting…" is about 92px wide and covers Close, Zoom, and Split. "Closed" is about 54px wide and covers Close, Zoom, and the trailing edge of Split. Those clicks hit the badge.
 
