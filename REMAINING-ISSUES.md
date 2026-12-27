@@ -273,7 +273,9 @@ Expected: the trailing controls stay reachable, by shrinking, scrolling, or over
 
 ## 21. Bar and underline cursors never blink
 
-Still present. `src/web/styles.css` lines 279–286.
+Fixed on 2026-12-26 in `src/web/styles.css`. The hidden phase now clears what each cursor shape draws, and the letter under a bar or an underline keeps its colors. To see it, turn off Rex's setting that forces one cursor style, or choose a bar or an underline there.
+
+The rest of this entry describes the old code.
 
 `.xterm-cursor.xterm-cursor-blink` has `animation: none !important`, which stops xterm's blink. `.cursor-hidden` only sets `background-color: transparent` and `color: inherit`. xterm draws the bar with `box-shadow` and the underline with `border-bottom` on that same element. Those paints stay visible through both blink phases.
 

@@ -325,7 +325,15 @@ a:focus-visible {
   animation: none !important;
 }
 
-.pane-body.cursor-hidden .xterm .xterm-cursor.xterm-cursor-blink {
+.pane-body.cursor-hidden .xterm .xterm-cursor-block.xterm-cursor-blink {
   background-color: transparent !important;
   color: inherit !important;
+}
+
+.pane-body.cursor-hidden .xterm .xterm-cursor-bar.xterm-cursor-blink {
+  box-shadow: none;
+}
+
+.pane-body.cursor-hidden .xterm .xterm-cursor-underline.xterm-cursor-blink {
+  border-bottom-color: transparent;
 }
