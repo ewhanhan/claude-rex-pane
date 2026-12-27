@@ -9,12 +9,10 @@ import { blinkCursor } from "./blink.ts";
 import { cssColor } from "./core/color-scheme.ts";
 import { watchTerminal } from "./probe.ts";
 import { onPromptRedraw } from "./prompt.ts";
-import { isColorAnswer, silenceReplies } from "./replies.ts";
+import { onTyped } from "./replies.ts";
 import { createResize } from "./resize.ts";
 import { toRexTheme } from "./theme.ts";
 import { rexWidths } from "./widths.ts";
-
-const INPUT_WINDOW_MS = 100;
 
 const KEY_EVENTS = [
   "beforeinput",
@@ -25,9 +23,7 @@ const KEY_EVENTS = [
   "paste",
 ];
 
-const POINTER_EVENTS = ["mousedown", "wheel"];
-
-const FOCUS_EVENTS = ["focusin", "focusout"];
+const POINTER_EVENTS = ["mousedown", "mousemove", "wheel"];
 
 const PRIMARY_BUTTON = 0;
 
@@ -125,8 +121,6 @@ export const createTerminal = (
     theme: ownTheme,
   });
 
-  silenceReplies(xterm);
-
   if (import.meta.env.MODE === "bench") {
     watchTerminal(xterm);
   }
@@ -143,45 +137,20 @@ export const createTerminal = (
   xterm.unicode.register(rexWidths);
   xterm.unicode.activeVersion = rexWidths.version;
 
-  let lastInput = Number.NEGATIVE_INFINITY;
   let isPointer = false;
 
-  const markInput = () => {
-    lastInput = performance.now();
-  };
+  const mark = (types: readonly string[], isFromPointer: boolean) => {
+    const listener = () => {
+      isPointer = isFromPointer;
+    };
 
-  const markKeys = () => {
-    isPointer = false;
-    markInput();
-  };
-
-  const markPointer = () => {
-    isPointer = true;
-    markInput();
-  };
-
-  for (const type of KEY_EVENTS) {
-    container.addEventListener(type, markKeys, true);
-  }
-
-  for (const type of POINTER_EVENTS) {
-    container.addEventListener(type, markPointer, true);
-  }
-
-  for (const type of FOCUS_EVENTS) {
-    container.addEventListener(type, markInput, true);
-  }
-
-  const markDrag = (event: MouseEvent) => {
-    if (event.buttons) {
-      markPointer();
+    for (const type of types) {
+      container.addEventListener(type, listener, true);
     }
   };
 
-  const endDrag = () => {
-    markPointer();
-    document.removeEventListener("mousemove", markDrag, true);
-  };
+  mark(KEY_EVENTS, false);
+  mark(POINTER_EVENTS, true);
 
   const copySelection = () => {
     if (xterm.hasSelection()) {
@@ -192,12 +161,6 @@ export const createTerminal = (
   container.addEventListener(
     "mousedown",
     ({ button }) => {
-      document.addEventListener("mousemove", markDrag, true);
-      document.addEventListener("mouseup", endDrag, {
-        capture: true,
-        once: true,
-      });
-
       if (copyOnSelect && button === PRIMARY_BUTTON) {
         document.addEventListener("mouseup", copySelection, { once: true });
       }
@@ -226,26 +189,21 @@ export const createTerminal = (
 
       return columns > 0 && rows > 0 ? { columns, rows } : null;
     },
+    onBlur: (listener: () => void) => {
+      container.addEventListener("focusout", listener);
+    },
     onFocus: (listener: () => void) => {
       container.addEventListener("focusin", listener);
     },
     onInput: ({ onKeys, onPointer }: InputListeners) => {
-      const forward = (data: string) => {
-        const isTooLate = performance.now() - lastInput >= INPUT_WINDOW_MS;
-
-        if (isTooLate || isColorAnswer(data)) {
-          return;
-        }
-
+      onTyped(xterm, (data) => {
         if (isPointer) {
           onPointer(data);
         } else {
           onKeys(data);
         }
-      };
-
-      xterm.onData(forward);
-      xterm.onBinary(forward);
+      });
+      xterm.onBinary(onPointer);
     },
     onPromptRedraw: (listener: () => void) => {
       onPromptRedraw(xterm, listener);

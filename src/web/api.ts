@@ -77,6 +77,7 @@ export type ProcessState = z.infer<typeof processState>;
 
 export const results = {
   "block.close": z.object({ block_id: z.string() }),
+  "block.event": z.unknown(),
   "client.reply": z.unknown(),
   "client.undo_close": z.object({ session_id: z.string().optional() }),
   "com.superlogical.terminal.blob_read": z.object({
@@ -139,12 +140,18 @@ interface Layout {
   };
 }
 
+interface BlockEvent {
+  readonly payload: { readonly action: "in" | "out" };
+  readonly type: "focus";
+}
+
 interface NoArgs {
   readonly [key: string]: never;
 }
 
 export interface RexParams {
   "block.close": InBlock;
+  "block.event": InBlock & { readonly event: BlockEvent };
   "client.reply": {
     readonly call_id: string;
     readonly error?: { readonly code: string; readonly message: string };

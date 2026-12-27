@@ -138,7 +138,7 @@ Expected: bytes emitted before the resize are parsed at the old size.
 
 ## 10. A question mark consumes a whole OSC color command
 
-Fixed on 2026-12-26 in `src/web/replies.ts` and `src/web/terminal.ts`. xterm.js now handles every color command, and `isColorAnswer` drops only the answer that it would send. Before, the pane blocked the whole command. Checked with real Rex: all four mixes of OSC 4 and OSC 10 set the same colors as in Rex. While keys were typed, 219 questions got 219 answers. Without the filter, 222 questions got 393. The rest of this entry describes the old code.
+Fixed on 2026-12-26, and again on 2026-12-27 in a better way. xterm.js now handles every color command. It also answers the question, but `onTyped` in `src/web/replies.ts` passes on only what the person typed. Before, the pane blocked the whole command. Checked with real Rex: all four mixes of OSC 4 and OSC 10 set the same colors as in Rex, and each question got one answer while keys were typed. The rest of this entry describes the old code.
 
 `src/web/replies.ts` line 20. `silenceReplies` is registered after the terminal is constructed (`src/web/terminal.ts` line 119), so its handler runs first.
 
@@ -358,6 +358,15 @@ Found on 2026-12-26 with real Rex. A program can change the terminal's colors wi
 Replication: run `printf '\e]11;#331122\e\\'`, then reload the page. The background goes back to the theme's color. A program that asks Rex for the background still gets `3333/1111/2222`.
 
 Expected: the pane shows the colors that Rex has. Rex offers only a part of them. `format` with `extra_palette` returns the 256 colors of OSC 4, but not the foreground, background, and cursor. The theme message holds the theme without the changes. The 256 commands would also be sent with every copy of the screen, and xterm.js redraws its styles for each one. Measure that first.
+
+## 31. Programs don't learn about hover and focus
+
+Fixed on 2026-12-27 in `src/web/replies.ts`, `src/web/terminal.ts`, and `src/web/pane.ts`. The pane sent data from xterm.js only within 100 ms of a key, a click, or a scroll. This kept the answers of xterm.js out, but it also dropped other input:
+
+- A program that asks for every mouse move (mode 1003) got none without a pressed button: 0 of 20 in a test.
+- A program that asks for focus changes (mode 1004) never learned that the pane lost the focus, and learned that it got it only after a click. It also got false reports when the page opened or when the program turned the mode on, because xterm.js answers that at once.
+
+`onTyped` now uses the event `onUserInput` inside xterm.js, which fires only for what the person does. xterm.js issue 6376 asks for a public way. The pane tells Rex about the focus with `block.event`. Rex remembers the state and sends a report only when it changes.
 
 ---
 

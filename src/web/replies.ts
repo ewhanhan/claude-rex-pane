@@ -1,32 +1,36 @@
 import type { Terminal } from "@xterm/xterm";
 
-const CSI_QUESTIONS = [
-  { final: "c" },
-  { final: "c", prefix: ">" },
-  { final: "n" },
-  { final: "n", prefix: "?" },
-  { final: "p", intermediates: "$" },
-  { final: "p", intermediates: "$", prefix: "?" },
-] as const;
-
-const COMMAND_START = "\u001B]";
-const COMMAND_END = "\u001B\\";
-const COLOR = /^(?:4;\d+|1[012]);rgb:[\da-f]+\/[\da-f]+\/[\da-f]+$/u;
+declare module "@xterm/xterm" {
+  interface Terminal {
+    readonly _core: {
+      readonly coreService: {
+        readonly onUserInput: (listener: () => void) => void;
+      };
+    };
+  }
+}
 
 /**
- * Tells if xterm.js answers a question about a color. Rex answers it too, so
- * this answer must not be sent. The question itself can't be hidden from
- * xterm.js, because one command can ask for a color and set another.
+ * Listens to what the person sends with the keyboard, the mouse, or a paste.
+ * xterm.js also answers questions from programs, and reports both in `onData`.
+ * Rex answers these questions too, so the answers of xterm.js are left out.
+ * Only an internal event of xterm.js tells the two apart. It fires right before
+ * `onData`.
  */
-export const isColorAnswer = (data: string) =>
-  data.startsWith(COMMAND_START) &&
-  data.endsWith(COMMAND_END) &&
-  COLOR.test(data.slice(COMMAND_START.length, -COMMAND_END.length));
+export const onTyped = (
+  xterm: Pick<Terminal, "_core" | "onData">,
+  listener: (data: string) => void
+) => {
+  let isTyped = false;
 
-export const silenceReplies = ({ parser }: Pick<Terminal, "parser">) => {
-  for (const question of CSI_QUESTIONS) {
-    parser.registerCsiHandler(question, () => true);
-  }
+  xterm._core.coreService.onUserInput(() => {
+    isTyped = true;
+  });
 
-  parser.registerDcsHandler({ final: "q", intermediates: "$" }, () => true);
+  xterm.onData((data) => {
+    if (isTyped) {
+      isTyped = false;
+      listener(data);
+    }
+  });
 };

@@ -62,6 +62,7 @@ Keep `bench` and `src/server` in separate configs. `bench` loads the types of xt
 - The page never sends a key twice, because that could run a command twice.
 - While Rex is disconnected, the buttons that need Rex are disabled. A shortcut that needs Rex shows a notice. The page never saves the action for later, because a pane that closes by itself could surprise the person. Zoom, focus, and the current tab belong to the page, so they still work.
 - The page never sends the rest of a line when a piece may be missing. If a write fails, it discards what the person types until the page is attached again and the person has paused for a second. It also shows a notice. Otherwise `rm -rf ./build` could run as `rm -rf /build`.
+- The page tells Rex when a pane gets or loses the keyboard. This doesn't go through the queue of typed keys, because a failed message there discards what the person types.
 - The page server never passes the token, cookies, or the `Origin` header on to Rex.
 
 ## Boundaries that other code depends on
@@ -71,6 +72,8 @@ Change these with care, because something outside the program relies on each one
 - **Rex's protocol.** Rex owns it. `src/web/api.ts` describes its messages, and `src/web/rex/client.ts` names the API revision. `src/web/rex/from-protocol.ts` turns its answers and events into the page's own types. `src/web/rex/handshake.ts` and `src/web/stream.ts` know the layout of the data socket's bytes.
 - **The agreements between the three programs.** These are the greeting line, the fields in the page's address, and the routes of the page server. `src/shared/page-protocol.ts` defines them. The programs ship together, so one change can update every side.
 - **The remembered sessions.** The page server writes one `.session` file for each folder. The file's name is the SHA-256 hash of the folder's path, and its content is the session's ID. These files outlive a release, so a new version must still read the old ones.
+
+- **The inside of xterm.js.** `src/web/replies.ts` listens to an internal event, and `vite.config.ts` corrects a function. The version is pinned for this reason. When you update it, the build and the tests stop if these parts are gone. Also try mouse hover by hand, because an open pull request of xterm.js (6430) stops counting it as typed input.
 
 Nothing else is a boundary. In particular, `PluginState["rex-pane"]` in `plugin/types` is the mod's own note about its open tab. Only `src/mod/browser.ts` reads it.
 
@@ -140,6 +143,5 @@ Remove an entry when you fix it.
 - `src/web/pane.ts` builds a pane's frame, opens its data socket, and calls Rex.
 - The names of the fields in a `/session` request have separate copies in `src/web/memory.ts` and `src/server/server.ts`. The ID of the `appearance` element has copies in `src/web/index.html`, `src/web/look.ts`, and `src/server/server.ts`.
 - `src/web/stream.ts` drops a malformed message and reports nothing.
-- In `src/server/appearance.ts`, one theme that can't be read discards all of them.
 - `src/server/server.test.ts` starts the real page server, which reads the Rex settings of whoever runs the test.
 - No lint rule checks the imports of `terminal`. Add one when it exists. The rule for `rex` still allows `src/web/api.ts`, until that file moves to `src/web/rex/protocol.ts`.

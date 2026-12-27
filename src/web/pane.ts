@@ -168,9 +168,22 @@ export const createPane = ({
     ]);
   };
 
+  const sendFocus = async (action: "in" | "out") => {
+    await Promise.allSettled([
+      call("block.event", {
+        event: { payload: { action }, type: "focus" },
+        ...address,
+      }),
+    ]);
+  };
+
   let prepared = Promise.resolve();
 
   const prepare = async () => {
+    if (document.hasFocus() && body.contains(document.activeElement)) {
+      void sendFocus("in");
+    }
+
     await Promise.allSettled([own("request")]);
     await Promise.all([sendSize(), sendTheme()]);
   };
@@ -190,7 +203,11 @@ export const createPane = ({
 
     if (document.hasFocus()) {
       void claim();
+      void sendFocus("in");
     }
+  });
+  terminal.onBlur(() => {
+    void sendFocus("out");
   });
 
   const feed = createFeed({
