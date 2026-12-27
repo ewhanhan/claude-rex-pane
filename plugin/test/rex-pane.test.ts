@@ -1,4 +1,4 @@
-import type { On } from "claude-code";
+import type { ChildPiece, On } from "claude-code";
 import { describe, expect, mock, test } from "claude-code/testing";
 import type { Engine } from "claude-code/testing";
 
@@ -17,9 +17,12 @@ interface Tab {
 
 interface World {
   readonly calls: string[];
+  closedServers: number;
   readonly hasRex: boolean;
   readonly hasServer: boolean;
+  readonly isServerStuck: boolean;
   isServerUp: boolean;
+  readonly printsFirst: ChildPiece[];
   readyAt: number;
   serverCommand: string;
   serverStarts: number;
@@ -42,9 +45,12 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
 
   const world: World = {
     calls: [],
+    closedServers: 0,
     hasRex: true,
     hasServer: true,
+    isServerStuck: false,
     isServerUp: false,
+    printsFirst: [],
     readyAt: 0,
     serverCommand: "",
     serverStarts: 0,
@@ -65,6 +71,13 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
     if (world.isServerUp) {
       await clock.sleep(STEP_MS);
       await waitForStop();
+    }
+  };
+
+  const waitForClose = async (): Promise<void> => {
+    if (world.closedServers === 0) {
+      await clock.sleep(STEP_MS);
+      await waitForClose();
     }
   };
 
@@ -111,6 +124,18 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
     return { value: { pid: world.serverStarts } };
   });
   on("process.read", async () => {
+    const printed = world.printsFirst.shift();
+
+    if (printed !== undefined) {
+      return { value: printed };
+    }
+
+    if (world.isServerStuck) {
+      await waitForClose();
+
+      return { deny: "the child is closed" };
+    }
+
     if (world.hasServer && !world.isServerUp) {
       world.isServerUp = true;
       const origin = `http://rex.localhost:${FIRST_PORT + world.serverStarts}`;
@@ -124,7 +149,11 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
 
     return { value: { exit: { code: 1, signal: null } } };
   });
-  on("process.close", () => nothing());
+  on("process.close", () => {
+    world.closedServers += 1;
+
+    return nothing();
+  });
 
   on("tool.call", { tool: "mcp__ccd_view__show_pane" }, (_$, event) => {
     if (world.tabs.length === 0) {
@@ -324,10 +353,100 @@ describe("/rex-pane", () => {
   });
 
   test("says so when the page server cannot start", async ($, on) => {
-    createWorld(on, { hasServer: false });
+    const { world } = createWorld(on, { hasServer: false });
     await boot($);
+    const text = await run($);
 
-    expect(await run($)).toContain("Rex could not be opened.");
+    expect(text).toContain("Rex could not be opened.");
+    expect(text).toContain("pnpm build");
+    expect(world.closedServers).toBe(1);
+  });
+});
+
+describe("the start of the page server", () => {
+  test("goes on after a warning", async ($, on) => {
+    const { pass, world } = createWorld(on, {
+      printsFirst: [
+        { stream: "stderr", text: "Warning: Ignoring extra certs\n" },
+        { stream: "stderr", text: "(Use `node --trace-warnings ...`)\n" },
+      ],
+    });
+
+    await boot($);
+    const text = run($);
+    await pass(SECOND);
+
+    expect(await text).toBe("Rex is open.");
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([firstOrigin]);
+    expect(world.closedServers).toBe(0);
+  });
+
+  test("puts an address together that comes in pieces", async ($, on) => {
+    const { pass, world } = createWorld(on, {
+      printsFirst: [
+        { stream: "stdout", text: '{"url":"http://rex.local' },
+        { stream: "stderr", text: "Warning: slow\n" },
+        { stream: "stdout", text: 'host:5001/#token=abc"}\n' },
+      ],
+    });
+
+    await boot($);
+    const text = run($);
+    await pass(SECOND);
+
+    expect(await text).toBe("Rex is open.");
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([firstOrigin]);
+  });
+
+  test("shows what the page server printed before it stopped", async ($, on) => {
+    const { world } = createWorld(on, {
+      hasServer: false,
+      printsFirst: [{ stream: "stderr", text: "Error: no page folder\n" }],
+    });
+
+    await boot($);
+    const text = await run($);
+
+    expect(text).toContain("Error: no page folder");
+    expect(text).not.toContain("pnpm build");
+    expect(world.closedServers).toBe(1);
+  });
+
+  for (const line of ["hello there", '{"url":"not-a-url"}', "{}"]) {
+    test(`ends a page server that prints ${line}`, async ($, on) => {
+      const { pass, world } = createWorld(on, {
+        printsFirst: [{ stream: "stdout", text: `${line}\n` }],
+      });
+
+      await boot($);
+
+      expect(await run($)).toContain(line);
+      expect(world.closedServers).toBe(1);
+
+      const again = run($);
+      await pass(SECOND);
+
+      expect(await again).toBe("Rex is open.");
+      expect(world.serverStarts).toBe(2);
+    });
+  }
+
+  test("gives up on a page server that never prints its address", async ($, on) => {
+    const { pass, world } = createWorld(on, {
+      isServerStuck: true,
+      printsFirst: [{ stream: "stderr", text: "Debugger listening\n" }],
+    });
+
+    await boot($);
+    const text = run($);
+    await pass(9 * SECOND);
+
+    expect(world.closedServers).toBe(0);
+
+    await pass(2 * SECOND);
+
+    expect(await text).toContain("Debugger listening");
+    expect(world.shown).toBe("none");
   });
 });
 

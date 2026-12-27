@@ -191,7 +191,7 @@ Expected: two keys before the cursor moves record two samples, or the first key 
 
 ## 14. A bad page-server greeting leaks the child
 
-Still present in the dirty `src/mod/server.ts`.
+Fixed on 2026-12-26 in `src/mod/server.ts`. Any failure before a valid address now closes the child, and the wait for its exit starts only after that. `greetingSchema` checks that the address is a URL. The rest of this entry describes the old code.
 
 `process.close` runs only when the first read is not stdout text (lines 80–85). After that guard:
 
@@ -202,7 +202,7 @@ Expected: any failure before a valid origin closes the child, and the exit watch
 
 ## 15. A non-stdout first read replaces the child's error
 
-Still present. `src/mod/server.ts` lines 80–85.
+Fixed on 2026-12-26 in `src/mod/server.ts`. The mod reads until the first full line on stdout, so a warning on stderr no longer stops the start, and the address can come in pieces. If the start fails, the error shows what the page server printed. The mod gives up after 10 seconds, because a page server that waits for a debugger never prints its address. The rest of this entry describes the old code.
 
 Any first piece that is not stdout text, including stderr and a warning written before the greeting, closes the child and throws the fixed string `The page server did not start. Run `pnpm build` in the mod's folder.` The piece's text is never the error.
 

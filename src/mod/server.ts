@@ -1,10 +1,13 @@
-import type { EngineInterface } from "claude-code";
+import type { Child, EngineInterface } from "claude-code";
 import { z } from "zod/mini";
 
 import { greetingSchema } from "../shared/page-protocol.ts";
+import type { Greeting } from "../shared/page-protocol.ts";
 import { REX_SOCKET } from "../shared/rex-socket.ts";
 
 const NODE_MAJOR = 22;
+const START_MS = 10_000;
+const NO_OUTPUT = "It printed nothing. Run `pnpm build` in the mod's folder.";
 
 const folders = z.object({
   CLAUDE_PLUGIN_DATA: z.string(),
@@ -59,6 +62,59 @@ const findNode = async ($: EngineInterface) => {
   throw new Error(`Node ${NODE_MAJOR} or newer was not found.`);
 };
 
+interface Output {
+  stderr: string;
+  stdout: string;
+}
+
+const readGreeting = async (
+  $: EngineInterface,
+  token: Child,
+  output: Output
+): Promise<Greeting> => {
+  const piece = await $.process.read({ token });
+
+  if ("exit" in piece) {
+    throw new Error("The page server stopped before it printed its address.");
+  }
+
+  if ("text" in piece) {
+    output[piece.stream] += piece.text;
+  }
+
+  const lineEnd = output.stdout.indexOf("\n");
+
+  return lineEnd === -1
+    ? await readGreeting($, token, output)
+    : greetingSchema.parse(JSON.parse(output.stdout.slice(0, lineEnd)));
+};
+
+const waitForGreeting = async ($: EngineInterface, token: Child) => {
+  const output: Output = { stderr: "", stdout: "" };
+
+  const close = async () => {
+    await Promise.allSettled([$.process.close({ token })]);
+  };
+
+  const limit = $.clock.after(START_MS, () => {
+    void close();
+  });
+
+  try {
+    return await readGreeting($, token, output);
+  } catch (error) {
+    await close();
+    const printed = `${output.stderr}${output.stdout}`.trim();
+
+    throw new Error(
+      `The page server did not start. ${printed === "" ? NO_OUTPUT : printed}`,
+      { cause: error }
+    );
+  } finally {
+    limit.cancel();
+  }
+};
+
 export const startServer = async (
   $: EngineInterface,
   onExit: () => Promise<void>
@@ -75,17 +131,7 @@ export const startServer = async (
     argv: [node, `${root}/server.js`, `${root}/page`, data],
   });
 
-  const first = await $.process.read({ token });
-
-  if (!("text" in first) || first.stream !== "stdout") {
-    await $.process.close({ token }).catch(() => null);
-
-    throw new Error(
-      "The page server did not start. Run `pnpm build` in the mod's folder."
-    );
-  }
-
-  const { url } = greetingSchema.parse(JSON.parse(first.text));
+  const { url } = await waitForGreeting($, token);
 
   const waitForExit = async (): Promise<void> => {
     const piece = await $.process.read({ token });

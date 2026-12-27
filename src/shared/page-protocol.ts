@@ -8,7 +8,7 @@ export const ROUTES = {
 } as const;
 
 /** The one line that the page server prints, once it can be reached. */
-export const greetingSchema = z.object({ url: z.string() });
+export const greetingSchema = z.object({ url: z.url() });
 
 /** What the page server knows about a folder's session. */
 export const rememberedSchema = z.object({
