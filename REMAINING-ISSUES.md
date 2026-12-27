@@ -254,7 +254,16 @@ Expected: the badge does not take hits meant for the header buttons.
 
 ## 20. A pane under 168px clips Close and Zoom
 
-Still present. `src/web/styles.css`.
+Fixed on 2026-12-26 in `src/web/styles.css`. Each pane is a size container, and the header drops what it can spare as the pane gets narrower:
+
+- Under 168px, the icon.
+- Under 146px, the two split buttons. They have shortcuts.
+- Under 98px, the New tab button. It has no shortcut.
+- Under 74px, the padding.
+
+Close and Zoom stay whole down to 50px. The widths in the CSS are 2px smaller because they leave out the border. Under 222px, the status badge moves below the header, because the buttons leave no room for it. In a pane under about 100px, "Connecting…" is still cut off.
+
+The rest of this entry describes the old code.
 
 `.pane` is `overflow: hidden` (line 167). `.pane-header` does not wrap. `.pane-title` can shrink to 0 (`min-width: 0`, `flex: 1`). `button` has `min-width: 24px` (line 43).
 

@@ -170,6 +170,7 @@ a:focus-visible {
   background: var(--background);
   overflow: hidden;
   anchor-scope: --pane-actions;
+  container: pane / inline-size;
 }
 
 .compact .pane {
@@ -238,6 +239,32 @@ a:focus-visible {
   display: none;
 }
 
+@container pane (width < 166px) {
+  .pane-header > svg {
+    display: none;
+  }
+}
+
+@container pane (width < 144px) {
+  .pane-actions [data-action="splitRight"],
+  .pane-actions [data-action="splitDown"] {
+    display: none;
+  }
+}
+
+@container pane (width < 96px) {
+  .pane-actions [data-action="newTab"] {
+    display: none;
+  }
+}
+
+@container pane (width < 72px) {
+  .pane-header {
+    gap: 0;
+    padding: 0;
+  }
+}
+
 .pane-body {
   flex: 1;
   min-height: 0;
@@ -271,6 +298,13 @@ a:focus-visible {
 
 .pane-status:empty {
   padding: 0;
+}
+
+@container pane (width < 220px) {
+  .has-headers .pane-status {
+    top: 40px;
+    right: 8px;
+  }
 }
 
 .empty {
