@@ -78,7 +78,7 @@ Expected: the empty-tail scanning state is reused.
 
 ## 5. The local exit line is not in the server transcript
 
-Still present, with the current feed shape. `src/web/feed.ts`.
+Fixed on 2026-12-26 in `src/web/feed.ts`. Rex sends the exit code again on every attach. The feed now keeps it as state and draws the line below every fresh copy from Rex. Before, the line was lost each time you switched tabs and came back, and when the program ended before you first looked. Checked with real Rex. The rest of this entry describes the old code.
 
 The client builds the line in `receive` (lines 355–361):
 

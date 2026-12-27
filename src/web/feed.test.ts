@@ -29,8 +29,11 @@ const welcome = () => {
 
 const SCREEN = "\u001BcSCREEN";
 const HISTORY = "\u001Bc\u001B[?2026hHISTORY\u001B[?2026l";
+const EXIT = "\r\n\u001B[2m[process exited with code 3]\u001B[0m\r\n";
+const HISTORY_AND_EXIT = `\u001Bc\u001B[?2026hHISTORY${EXIT}\u001B[?2026l`;
 
 const resize = framed({ cols: 80, rows: 24, type: "resize" });
+const exit = framed({ exit_code: 3, type: "child_exited" });
 
 interface FakeChannel extends ChannelHandlers {
   closed: boolean;
@@ -306,6 +309,51 @@ describe("terminal feed", () => {
 
     expect(world.counts.history).toBe(3);
     expect(world.writes).toStrictEqual([SCREEN, SCREEN, HISTORY, HISTORY]);
+  });
+
+  it("shows the exit code of a program that ended before it was shown", async () => {
+    const world = await started();
+    world.channel().onMessage(resize);
+    world.channel().onMessage(exit);
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(world.writes).toStrictEqual([
+      SCREEN,
+      SCREEN,
+      EXIT,
+      HISTORY_AND_EXIT,
+    ]);
+  });
+
+  it("keeps the exit code when Rex's copy arrives after it", async () => {
+    const world = await started();
+    world.duringHistory.push(() => {
+      world.duringHistory.length = 0;
+      world.channel().onMessage(exit);
+    });
+    await world.paint();
+
+    expect(world.writes).toStrictEqual([
+      SCREEN,
+      SCREEN,
+      EXIT,
+      HISTORY_AND_EXIT,
+    ]);
+  });
+
+  it("shows the exit code once, below the last output", async () => {
+    const world = await started();
+    await world.paint();
+    world.channel().onMessage(encode("last"));
+    world.channel().onMessage(exit);
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(world.writes.slice(3)).toStrictEqual(["last", EXIT]);
+
+    world.feed.refresh();
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(world.writes.slice(5)).toStrictEqual([HISTORY_AND_EXIT]);
   });
 
   it("has nothing to take from Rex while hidden", async () => {

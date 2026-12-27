@@ -51,6 +51,7 @@ interface FeedOptions {
 interface Stream {
   changed: boolean;
   dead: boolean;
+  exitLine: string;
   paintScheduled: boolean;
   push: (bytes: Uint8Array) => void;
   queue: Uint8Array[] | null;
@@ -308,6 +309,7 @@ class Feed {
       token,
       changed: false,
       dead: false,
+      exitLine: "",
       paintScheduled: false,
       queue: [],
       queuedBytes: 0,
@@ -329,12 +331,11 @@ class Feed {
     } else if (message.type === "theme") {
       this.options.onTheme(message);
     } else {
-      this.accept(
-        stream,
-        new TextEncoder().encode(
-          `\r\n\u001B[2m[process exited with code ${message.exit_code}]\u001B[0m\r\n`
-        )
-      );
+      stream.exitLine = `\r\n\u001B[2m[process exited with code ${message.exit_code}]\u001B[0m\r\n`;
+
+      if (stream.queue === null) {
+        this.options.screen.write(stream.exitLine);
+      }
     }
 
     if (!stream.paintScheduled) {
@@ -423,6 +424,10 @@ class Feed {
       this.accept(stream, bytes);
     }
 
+    if (stream.exitLine !== "") {
+      this.options.screen.write(stream.exitLine);
+    }
+
     await this.sync(stream);
   }
 
@@ -453,7 +458,7 @@ class Feed {
 
     if (!stream.changed) {
       this.options.screen.replace(
-        `${RESET}${HOLD_DRAWING}${content}${RESUME_DRAWING}`
+        `${RESET}${HOLD_DRAWING}${content}${stream.exitLine}${RESUME_DRAWING}`
       );
     } else if (attempts > 1) {
       await sleep(READ_PAUSE_MS * 2 ** (HISTORY_ATTEMPTS - attempts));
