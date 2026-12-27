@@ -1,0 +1,21 @@
+{
+  "name": "ewhanhan",
+  "owner": {
+    "name": "ewhanhan",
+    "url": "https://github.com/ewhanhan"
+  },
+  "description": "Mods for the Claude desktop app.",
+  "plugins": [
+    {
+      "name": "rex-pane",
+      "displayName": "Rex pane",
+      "description": "Opens Rex beside the conversation in the Claude desktop app.",
+      "homepage": "https://github.com/ewhanhan/claude-rex-pane#readme",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/ewhanhan/claude-rex-pane.git",
+        "ref": "release"
+      }
+    }
+  ]
+}

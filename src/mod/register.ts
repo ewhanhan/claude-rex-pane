@@ -8,7 +8,9 @@ import type { PageServer } from "./server.ts";
 const RECONNECT_TRIES = 5;
 const RETRY_MS = 1000;
 const SHORT_LIFE_MS = 10_000;
-const NOT_RUNNING = "Rex isn't running. Open the Rex app, then try again.";
+
+const NOT_RUNNING =
+  "Rex isn't running. Open the Rex app, then try again. To install Rex, see https://www.superlogical.com/rex/docs/installation";
 
 interface RexPane {
   reconnecting: Promise<void> | null;

@@ -1,6 +1,5 @@
 {
   "name": "claude-rex-pane",
-  "version": "0.1.0",
   "private": true,
   "description": "Rex terminal pane inside the Claude desktop app.",
   "license": "MIT",
@@ -8,9 +7,10 @@
   "scripts": {
     "bench": "vp build --mode bench --outDir ../../bench/build/page --emptyOutDir && vp pack && cp plugin/server.js bench/build/server.js && node bench/run.ts",
     "build": "vp build && vp pack",
-    "check": "vp check && claude plugin validate plugin",
+    "check": "vp check && claude plugin validate . && claude plugin validate plugin",
     "page": "node src/server/server.ts",
     "test": "vp test run && vp pack && claude plugin test plugin",
+    "types": "curl -fsSL --create-dirs -o plugin/.claude-plugin/types/claude-code/index.d.ts https://raw.githubusercontent.com/anthropics/claude-code/v$(claude --version | cut -d' ' -f1)/mods/types/claude-code.d.ts",
     "verify": "pnpm run check && pnpm run test && pnpm run bench"
   },
   "dependencies": {

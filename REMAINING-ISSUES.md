@@ -6,8 +6,6 @@ Handoff for an agent that has not seen the review chat. This file is the source 
 
 `claude-rex-pane` is a Claude desktop plugin that opens a Rex terminal beside the conversation. `src/mod` starts a page server and shows the pane. `src/server` serves the page. `src/web` is the page: an xterm, a feed of Rex bytes, and a control socket. Generated files are not source: `plugin/server.js`, `plugin/hooks/register.js`, `plugin/page/**`, `bench/build/**`, `plugin/.claude-plugin/types/**`.
 
-Repo: `/Users/ehan/dev/claude-rex-pane`.
-
 ## What to trust
 
 - Commit under review: `10e50b89d94cd614c63960ce379897496d55ba4e` (`10e50b8`). `git rev-parse HEAD` was that SHA on 2026-12-26. Run it again. If HEAD moved, re-check every claim against the new tree before editing.

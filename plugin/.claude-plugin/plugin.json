@@ -1,7 +1,17 @@
 {
   "name": "rex-pane",
+  "displayName": "Rex pane",
   "version": "0.1.0",
   "description": "Opens Rex beside the conversation in the Claude desktop app.",
+  "author": {
+    "name": "ewhanhan",
+    "url": "https://github.com/ewhanhan"
+  },
+  "homepage": "https://github.com/ewhanhan/claude-rex-pane#readme",
+  "repository": "https://github.com/ewhanhan/claude-rex-pane",
   "license": "MIT",
+  "engines": {
+    "claude-code": ">=2.1.357"
+  },
   "types": "./types/index.d.ts"
 }

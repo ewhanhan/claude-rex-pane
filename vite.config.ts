@@ -73,7 +73,12 @@ const xtermFix = {
 
 export default defineConfig({
   root: "src/web",
-  build: { outDir: "../../plugin/page", emptyOutDir: true, target: "esnext" },
+  build: {
+    outDir: "../../plugin/page",
+    emptyOutDir: true,
+    license: { fileName: "licenses.md" },
+    target: "esnext",
+  },
   plugins: [xtermFix],
   pack: [
     { ...bundle, entry: ["src/mod/register.ts"], outDir: "plugin/hooks" },

@@ -72,7 +72,7 @@ Change these with care, because something outside the program relies on each one
 - **Rex's protocol.** Rex owns it. `src/web/api.ts` describes its messages, and `src/web/rex/client.ts` names the API revision. `src/web/rex/from-protocol.ts` turns its answers and events into the page's own types. `src/web/rex/handshake.ts` and `src/web/stream.ts` know the layout of the data socket's bytes.
 - **The agreements between the three programs.** These are the greeting line, the fields in the page's address, and the routes of the page server. `src/shared/page-protocol.ts` defines them. The programs ship together, so one change can update every side.
 - **The remembered sessions.** The page server writes one `.session` file for each folder. The file's name is the SHA-256 hash of the folder's path, and its content is the session's ID. These files outlive a release, so a new version must still read the old ones.
-
+- **The install address.** People install `rex-pane@ewhanhan` from the `release` branch. `.claude-plugin/marketplace.json` names the branch, and `.github/workflows/release.yml` fills it with the built mod. Don't rename the plugin, the marketplace, or the branch, because people who already installed the mod would stop getting updates.
 - **The inside of xterm.js.** `src/web/replies.ts` listens to an internal event, and `vite.config.ts` corrects two functions. The version is pinned for this reason. When you update it, the build and the tests stop if these parts are gone. Also try mouse hover by hand, because an open pull request of xterm.js (6430) stops counting it as typed input.
 
 Nothing else is a boundary. In particular, `PluginState["rex-pane"]` in `plugin/types` is the mod's own note about its open tab. Only `src/mod/browser.ts` reads it.

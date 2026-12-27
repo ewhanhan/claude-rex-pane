@@ -22,6 +22,7 @@ interface World {
   readonly hasServer: boolean;
   readonly isServerStuck: boolean;
   isServerUp: boolean;
+  readonly nodeVersion: string;
   readonly printsFirst: ChildPiece[];
   readyAt: number;
   serverCommand: string;
@@ -50,6 +51,7 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
     hasServer: true,
     isServerStuck: false,
     isServerUp: false,
+    nodeVersion: "v26.15.1",
     printsFirst: [],
     readyAt: 0,
     serverCommand: "",
@@ -109,7 +111,8 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
       isStderrTruncated: false,
       isStdoutTruncated: false,
       stderr: "",
-      stdout: event.argv[0] === "printenv" ? "/Users/me\n" : "v26.15.1\n",
+      stdout:
+        event.argv[0] === "printenv" ? "/Users/me\n" : `${world.nodeVersion}\n`,
     },
   }));
   on("http.fetch", () =>
@@ -342,23 +345,35 @@ describe("/rex-pane", () => {
     expect(world.serverStarts).toBe(1);
   });
 
-  test("says so when Rex is not running", async ($, on) => {
+  test("says what to do when Rex is not running or not installed", async ($, on) => {
     const { world } = createWorld(on, { hasRex: false });
     await boot($);
+    const text = await run($);
 
-    expect(await run($)).toBe(
-      "Rex isn't running. Open the Rex app, then try again."
+    expect(text).toContain("Open the Rex app");
+    expect(text).toContain(
+      "https://www.superlogical.com/rex/docs/installation"
     );
     expect(world.shown).toBe("none");
   });
 
-  test("says so when the page server cannot start", async ($, on) => {
+  test("says what to do when Node is too old", async ($, on) => {
+    const { world } = createWorld(on, { nodeVersion: "v20.19.0" });
+    await boot($);
+    const text = await run($);
+
+    expect(text).toContain("Node 22 or newer was not found.");
+    expect(text).toContain("https://nodejs.org");
+    expect(world.serverStarts).toBe(0);
+  });
+
+  test("says what to do when the page server stops without a word", async ($, on) => {
     const { world } = createWorld(on, { hasServer: false });
     await boot($);
     const text = await run($);
 
     expect(text).toContain("Rex could not be opened.");
-    expect(text).toContain("pnpm build");
+    expect(text).toContain("install the mod again");
     expect(world.closedServers).toBe(1);
   });
 });
@@ -408,7 +423,7 @@ describe("the start of the page server", () => {
     const text = await run($);
 
     expect(text).toContain("Error: no page folder");
-    expect(text).not.toContain("pnpm build");
+    expect(text).not.toContain("install the mod again");
     expect(world.closedServers).toBe(1);
   });
 

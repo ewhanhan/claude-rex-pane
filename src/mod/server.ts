@@ -7,7 +7,9 @@ import { REX_SOCKET } from "../shared/rex-socket.ts";
 
 const NODE_MAJOR = 22;
 const START_MS = 10_000;
-const NO_OUTPUT = "It printed nothing. Run `pnpm build` in the mod's folder.";
+
+const NO_OUTPUT =
+  "It printed nothing. Try again. If this keeps happening, install the mod again.";
 
 const folders = z.object({
   CLAUDE_PLUGIN_DATA: z.string(),
@@ -59,7 +61,9 @@ const findNode = async ($: EngineInterface) => {
     return node;
   }
 
-  throw new Error(`Node ${NODE_MAJOR} or newer was not found.`);
+  throw new Error(
+    `Node ${NODE_MAJOR} or newer was not found. Install it from https://nodejs.org, then try again.`
+  );
 };
 
 interface Output {
