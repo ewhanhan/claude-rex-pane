@@ -16,8 +16,6 @@ export const jsonText = z.string().transform((text, context) => {
 
 const rectSchema = z.tuple([z.number(), z.number(), z.number(), z.number()]);
 
-export type Rect = z.infer<typeof rectSchema>;
-
 const layoutNode = z.object({
   block_id: z.string().optional(),
   rect: rectSchema,

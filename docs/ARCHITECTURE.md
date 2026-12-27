@@ -39,13 +39,14 @@ The programs start in this order:
 
 The type configs enforce part of this. Each folder has its own `tsconfig.json`:
 
-| Folder       | Browser types | Node types |
-| ------------ | ------------- | ---------- |
-| `src/mod`    | No            | No         |
-| `src/server` | No            | Yes        |
-| `src/shared` | No            | No         |
-| `src/web`    | Yes           | No         |
-| `bench`      | Yes           | Yes        |
+| Folder         | Browser types | Node types |
+| -------------- | ------------- | ---------- |
+| `src/mod`      | No            | No         |
+| `src/server`   | No            | Yes        |
+| `src/shared`   | No            | No         |
+| `src/web`      | Yes           | No         |
+| `src/web/core` | No            | No         |
+| `bench`        | Yes           | Yes        |
 
 Keep `bench` and `src/server` in separate configs. `bench` loads the types of xterm.js, and those load the browser types for every file in the same config.
 
@@ -64,7 +65,7 @@ Keep `bench` and `src/server` in separate configs. `bench` loads the types of xt
 
 Change these with care, because something outside the program relies on each one.
 
-- **Rex's protocol.** Rex owns it. `src/web/api.ts` describes its messages, and `src/web/rex.ts` names the API revision. `src/web/rex/handshake.ts` and `src/web/stream.ts` know the layout of the data socket's bytes.
+- **Rex's protocol.** Rex owns it. `src/web/api.ts` describes its messages, and `src/web/rex.ts` names the API revision. `src/web/rex/from-protocol.ts` turns its answers and events into the page's own types. `src/web/rex/handshake.ts` and `src/web/stream.ts` know the layout of the data socket's bytes.
 - **The agreements between the three programs.** These are the greeting line, the fields in the page's address, and the routes of the page server. `src/shared/page-protocol.ts` defines them. The programs ship together, so one change can update every side.
 - **The remembered sessions.** The page server writes one `.session` file for each folder. The file's name is the SHA-256 hash of the folder's path, and its content is the session's ID. These files outlive a release, so a new version must still read the old ones.
 
@@ -72,7 +73,7 @@ Nothing else is a boundary. In particular, `PluginState["rex-pane"]` in `plugin/
 
 ## Folders inside the page
 
-The page is moving to four folders. `rex` has its first three files, `attachment.ts`, `handshake.ts`, and `input-queue.ts`. The other three folders don't exist yet.
+The page is moving to four folders. `core` has all of its files. `rex` has `attachment.ts`, `from-protocol.ts`, `handshake.ts`, and `input-queue.ts`. `terminal` and `ui` don't exist yet.
 
 | Folder | Holds | Must not import |
 | --- | --- | --- |
@@ -88,6 +89,8 @@ Three rules explain the split:
 - `core` gets all of its input as plain data and does no I/O. You can then test it without a browser.
 - `rex` converts Rex's types to the types in `core`. A change to Rex's protocol should stop there.
 - A read never changes state. Only an event does.
+
+The lint rules in `vite.config.ts` check the imports of `core` and `rex`. Rex calls a tab a window. The page says tab everywhere except in its calls to Rex.
 
 ## Agreed file names
 
@@ -121,12 +124,13 @@ After an `await` in the feed, check that the connection is still the current one
 Remove an entry when you fix it.
 
 - `src/web/app.ts` holds the state, decides what to show, edits the DOM, and calls Rex.
-- `layout.ts`, `selection.ts`, `session.ts`, `title.ts`, `terminal.ts`, and `app.ts` in `src/web` use Rex's types directly.
+- `src/web/terminal.ts` and `src/web/theme.ts` use the format of Rex's theme messages directly.
+- `src/web/core/state.ts` has only the types and one comparison. `src/web/app.ts` still holds the state itself and the events that change it.
 - `src/web/pane.ts` builds a pane's frame, opens its data socket, and calls Rex.
 - `src/web/feed.ts` imports `RexError` from `src/web/rex.ts`, which also opens the control socket.
-- A call to `activeWindow` in `src/web/app.ts` can change the current tab, the focus order, and the zoom.
+- A call to `activeTab` in `src/web/app.ts` can change the current tab, the focus order, and the zoom.
 - The names of the fields in a `/session` request have separate copies in `src/web/memory.ts` and `src/server/server.ts`. The ID of the `appearance` element has copies in `src/web/index.html`, `src/web/look.ts`, and `src/server/server.ts`.
 - `src/web/stream.ts` drops a malformed message and reports nothing.
 - In `src/server/appearance.ts`, one theme that can't be read discards all of them.
 - `src/server/server.test.ts` starts the real page server, which reads the Rex settings of whoever runs the test.
-- No lint rule checks the imports between the page's folders. Add one when `core` exists.
+- No lint rule checks the imports of `terminal` and `ui`. Add one when they exist. The rule for `rex` still allows `src/web/api.ts`, until that file moves to `src/web/rex/protocol.ts`.
