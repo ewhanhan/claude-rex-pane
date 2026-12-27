@@ -119,6 +119,7 @@ export const createTerminal = (
     fontFamily: `${JSON.stringify(font.family)}, Menlo, monospace`,
     fontSize: font.size,
     lineHeight: font.lineHeight,
+    reflowCursorLine: true,
     scrollback: 10_000,
     theme: ownTheme,
   });

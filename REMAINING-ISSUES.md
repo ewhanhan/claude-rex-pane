@@ -119,7 +119,11 @@ Expected: the failed chunk is retried, and bytes appended during the await are k
 
 ## 8. A resize is applied before queued output bytes are parsed
 
-Still present. `src/web/terminal.ts` `resize` (line 207) calls `xterm.resize` immediately. `write` (line 213) only queues. `src/web/feed.ts` `receive` (lines 350–352) calls `screen.resize` in the same turn the parser emits the resize.
+The damage is fixed on 2026-12-26, but it had another cause. By default, xterm.js doesn't wrap the cursor's line when the terminal gets narrower, and cuts it off instead. Rex wraps it. `reflowCursorLine: true` in `src/web/terminal.ts` makes the pane do the same. Without it, each narrowing damaged one line of a running program, and text typed into a program without prompt marks was lost. With it, no line differed from Rex in six runs of 6 resizes each. Python's own prompt still differs after a resize, as it did before.
+
+The order that this entry describes is left as it is. No output was ever waiting at a resize in real Rex, even with about 50 MB of output during 7 resizes. xterm.js 6.1, which is a beta as of 2026-12-26, empties its queue before it resizes. The rest of this entry describes that order.
+
+`src/web/terminal.ts` `resize` (line 207) calls `xterm.resize` immediately. `write` (line 213) only queues. `src/web/feed.ts` `receive` (lines 350–352) calls `screen.resize` in the same turn the parser emits the resize.
 
 One socket chunk can emit output, then a resize frame, then more output, in one synchronous parser pass (`src/web/stream.ts` `scan` emits bytes before the marker, then the frame handler runs). The earlier bytes are parsed at the new width, so wrapping and cursor placement from the old size land in the wrong cells.
 
