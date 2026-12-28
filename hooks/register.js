@@ -1337,13 +1337,17 @@ const showPage = async ($, page) => {
 		origin: page.origin
 	});
 };
-const closeShownPage = async ($, page) => {
+const findShownTab = async ($, page) => {
 	const open = await findPage($);
-	if (open === null || open.origin !== page.origin) return false;
+	if (open === null || open.origin !== page.origin) return null;
 	const layout = await callApp($, { tool: "mcp__ccd_view__get_layout" });
-	if (!isTabShown(layout, open.tabId)) return false;
+	return isTabShown(layout, open.tabId) ? open.tabId : null;
+};
+const closeShownPage = async ($, page) => {
+	const tabId = await findShownTab($, page);
+	if (tabId === null) return false;
 	await callApp($, {
-		tabId: open.tabId,
+		tabId,
 		tool: "mcp__Claude_Browser__tabs_close"
 	});
 	return true;
@@ -1505,6 +1509,7 @@ const RECONNECT_TRIES = 5;
 const RETRY_MS = 1e3;
 const SHORT_LIFE_MS = 1e4;
 const NOT_RUNNING = "Rex isn't running. Open the Rex app, then try again. To install Rex, see https://www.superlogical.com/rex/docs/installation";
+const OUT_OF_SIGHT = "Rex is loaded, but it isn't on screen. Open this chat in the Claude app on the computer it runs on, then type /rex-pane again.";
 const getServer = async ($, pane) => {
 	const startedAt = await $.clock.now();
 	pane.server ??= startServer($, async () => {
@@ -1535,8 +1540,9 @@ const toggle = async ($, pane) => {
 		const [server] = await Promise.allSettled([pane.server]);
 		if (server.status === "fulfilled" && server.value !== null && await closeShownPage($, server.value)) return "Rex is closed here. Its session keeps running in Rex.";
 		if (!await isRexRunning($)) return NOT_RUNNING;
-		await showPage($, await getServer($, pane));
-		return "Rex is open.";
+		const page = await getServer($, pane);
+		await showPage($, page);
+		return await findShownTab($, page) === null ? OUT_OF_SIGHT : "Rex is open.";
 	} catch (error) {
 		return `Rex could not be opened. ${String(error)}`;
 	}
