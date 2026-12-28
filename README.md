@@ -9,10 +9,14 @@ The pane uses the theme, font, and cursor from your Rex settings. It keeps its o
 ## What you need
 
 - A Mac with [Rex](https://www.superlogical.com/rex/docs/installation) installed and running
-- The Claude desktop app
+- The Claude desktop app, with Claude Code 2.1.357 or newer
 - [Node](https://nodejs.org) 22 or newer
 
 Tested with Rex 1.1.0-preview.4 and Claude Code 2.1.357 and 2.1.358. The pane talks to Rex the way Rex's own app does, and Rex doesn't document that connection. A Rex update can break the pane until the mod is updated too.
+
+## Status and help
+
+This is an early release (0.x), made and maintained by one person. For questions and bugs, [open an issue](https://github.com/ewhanhan/claude-rex-pane/issues).
 
 ## Install
 
@@ -65,7 +69,7 @@ These work while the pane has the keyboard:
 
 ## Development
 
-You need [pnpm](https://pnpm.io) and the `claude` command.
+You need Node 22.18 or newer, [pnpm](https://pnpm.io), and the `claude` command.
 
 ```bash
 pnpm install
