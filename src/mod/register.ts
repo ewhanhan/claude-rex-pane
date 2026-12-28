@@ -1,6 +1,11 @@
 import type { EngineInterface, Register } from "claude-code";
 
-import { closeShownPage, reconnectPage, showPage } from "./browser.ts";
+import {
+  closeShownPage,
+  findShownTab,
+  reconnectPage,
+  showPage,
+} from "./browser.ts";
 import { BROWSER_TOOLS, reachesRex, REFUSAL } from "./guard.ts";
 import { isRexRunning, startServer } from "./server.ts";
 import type { PageServer } from "./server.ts";
@@ -11,6 +16,9 @@ const SHORT_LIFE_MS = 10_000;
 
 const NOT_RUNNING =
   "Rex isn't running. Open the Rex app, then try again. To install Rex, see https://www.superlogical.com/rex/docs/installation";
+
+const OUT_OF_SIGHT =
+  "Rex is loaded, but it isn't on screen. Open this chat in the Claude app on the computer it runs on, then type /rex-pane again.";
 
 interface RexPane {
   reconnecting: Promise<void> | null;
@@ -71,9 +79,12 @@ const toggle = async ($: EngineInterface, pane: RexPane) => {
       return NOT_RUNNING;
     }
 
-    await showPage($, await getServer($, pane));
+    const page = await getServer($, pane);
+    await showPage($, page);
 
-    return "Rex is open.";
+    const shownTab = await findShownTab($, page);
+
+    return shownTab === null ? OUT_OF_SIGHT : "Rex is open.";
   } catch (error) {
     return `Rex could not be opened. ${String(error)}`;
   }

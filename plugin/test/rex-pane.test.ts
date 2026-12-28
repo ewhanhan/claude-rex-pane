@@ -23,6 +23,7 @@ interface World {
   front: string;
   readonly hasRex: boolean;
   readonly hasServer: boolean;
+  isOnScreen: boolean;
   readonly isServerStuck: boolean;
   isServerUp: boolean;
   readonly nodeVersion: string;
@@ -53,6 +54,7 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
     front: "",
     hasRex: true,
     hasServer: true,
+    isOnScreen: true,
     isServerStuck: false,
     isServerUp: false,
     nodeVersion: "v26.15.1",
@@ -168,6 +170,10 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
       return refusal("No page is open in the Browser pane.");
     }
 
+    if (!world.isOnScreen) {
+      return answer("This session isn't open in any window right now.");
+    }
+
     world.shown = String(event["pane"]);
     world.calls.push(`show ${world.shown}`);
 
@@ -188,10 +194,12 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
   });
   on("tool.call", { tool: "mcp__ccd_view__get_layout" }, () =>
     answer(
-      JSON.stringify({
-        tabs: [{ shown: world.shown === "preview", tab_id: world.front }],
-        views: [{}],
-      })
+      world.isOnScreen
+        ? JSON.stringify({
+            tabs: [{ shown: world.shown === "preview", tab_id: world.front }],
+            views: [{}],
+          })
+        : `This session isn't open in any window right now.\n{"views":[],"open_panes":[]}`
     )
   );
   on("tool.call", { tool: "mcp__Claude_Browser__tabs_close" }, (_$, event) => {
@@ -351,6 +359,24 @@ describe("/rex-pane", () => {
     expect(world.shown).toBe("preview");
     expect(world.tabs).toHaveLength(1);
     expect(world.calls).not.toContain("load page");
+  });
+
+  test("says that Rex is out of sight, then shows it once the chat is on screen", async ($, on) => {
+    const { pass, world } = createWorld(on, { isOnScreen: false });
+    await boot($);
+    const text = run($);
+    await pass(SECOND);
+
+    expect(await text).toContain("Rex is loaded, but it isn't on screen.");
+    expect(world.tabs).toHaveLength(1);
+
+    world.isOnScreen = true;
+    const again = run($);
+    await pass(SECOND);
+
+    expect(await again).toBe("Rex is open.");
+    expect(world.shown).toBe("preview");
+    expect(world.tabs).toHaveLength(1);
   });
 
   test("reuses the page server after closing", async ($, on) => {

@@ -113,23 +113,26 @@ export const showPage = async ($: EngineInterface, page: PageServer) => {
   await $.state.set(pageRef, { cwd, origin: page.origin });
 };
 
-export const closeShownPage = async ($: EngineInterface, page: PageServer) => {
+export const findShownTab = async ($: EngineInterface, page: PageServer) => {
   const open = await findPage($);
 
   if (open === null || open.origin !== page.origin) {
-    return false;
+    return null;
   }
 
   const layout = await callApp($, { tool: "mcp__ccd_view__get_layout" });
 
-  if (!isTabShown(layout, open.tabId)) {
+  return isTabShown(layout, open.tabId) ? open.tabId : null;
+};
+
+export const closeShownPage = async ($: EngineInterface, page: PageServer) => {
+  const tabId = await findShownTab($, page);
+
+  if (tabId === null) {
     return false;
   }
 
-  await callApp($, {
-    tabId: open.tabId,
-    tool: "mcp__Claude_Browser__tabs_close",
-  });
+  await callApp($, { tabId, tool: "mcp__Claude_Browser__tabs_close" });
 
   return true;
 };
