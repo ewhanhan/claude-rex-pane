@@ -7,10 +7,12 @@ The Browser pane isn't open yet. Call navigate with {"url": "https://…"} to op
 
 const FIRST_PORT = 5000;
 const HELD_MS = 540;
+const LOAD_MS = 50;
 const SECOND = 1000;
 const STEP_MS = 250;
 
 interface Tab {
+  isUnloaded?: boolean;
   origin: string;
   readonly tabId: string;
 }
@@ -18,6 +20,7 @@ interface Tab {
 interface World {
   readonly calls: string[];
   closedServers: number;
+  front: string;
   readonly hasRex: boolean;
   readonly hasServer: boolean;
   readonly isServerStuck: boolean;
@@ -47,6 +50,7 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
   const world: World = {
     calls: [],
     closedServers: 0,
+    front: "",
     hasRex: true,
     hasServer: true,
     isServerStuck: false,
@@ -94,6 +98,7 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
   const addTab = (origin: string) => {
     const tabId = `tab-${world.tabs.length}`;
     world.tabs.push({ origin, tabId });
+    world.front = tabId;
 
     return JSON.stringify({ tabId });
   };
@@ -175,24 +180,25 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
 
     return answer(
       world.tabs.length > 0
-        ? JSON.stringify({ tabs: world.tabs })
+        ? JSON.stringify({
+            tabs: world.tabs.map(({ origin, tabId }) => ({ origin, tabId })),
+          })
         : CLOSED_BROWSER
     );
   });
-  on("tool.call", { tool: "mcp__ccd_view__get_layout" }, () => {
-    const front = world.tabs.at(-1)?.tabId;
-
-    return answer(
+  on("tool.call", { tool: "mcp__ccd_view__get_layout" }, () =>
+    answer(
       JSON.stringify({
-        tabs: [{ shown: world.shown === "preview", tab_id: front }],
+        tabs: [{ shown: world.shown === "preview", tab_id: world.front }],
         views: [{}],
       })
-    );
-  });
+    )
+  );
   on("tool.call", { tool: "mcp__Claude_Browser__tabs_close" }, (_$, event) => {
     world.calls.push("close tab");
     const at = world.tabs.findIndex(({ tabId }) => tabId === event["tabId"]);
     world.tabs.splice(at, 1);
+    world.front = world.tabs.at(-1)?.tabId ?? "";
 
     if (world.tabs.length === 0) {
       world.shown = "none";
@@ -211,24 +217,41 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
       return answer(text);
     }
   );
-  on("tool.call", { tool: "mcp__Claude_Browser__navigate" }, (_$, event) => {
-    world.calls.push("load page");
-    const tab = world.tabs.find(({ tabId }) => tabId === event["tabId"]);
+  on(
+    "tool.call",
+    { tool: "mcp__Claude_Browser__navigate" },
+    async (_$, event) => {
+      world.calls.push("load page");
+      const tab = world.tabs.find(({ tabId }) => tabId === event["tabId"]);
 
-    if (tab === undefined) {
-      return refusal("No such tab.");
+      if (tab === undefined) {
+        return refusal("No such tab.");
+      }
+
+      tab.origin = originOf(String(event["url"]));
+      await clock.sleep(LOAD_MS);
+      tab.isUnloaded = false;
+
+      return answer("navigated");
     }
+  );
+  on(
+    "tool.call",
+    { tool: "mcp__Claude_Browser__tabs_select" },
+    async (_$, event) => {
+      const tab = world.tabs.find(({ tabId }) => tabId === event["tabId"]);
 
-    tab.origin = originOf(String(event["url"]));
+      if (tab === undefined || tab.isUnloaded === true) {
+        return refusal("That Browser tab is not loaded.");
+      }
 
-    return answer("navigated");
-  });
-  on("tool.call", { tool: "mcp__Claude_Browser__tabs_select" }, async () => {
-    world.calls.push("select tab");
-    await holdUntilShown();
+      world.calls.push("select tab");
+      world.front = tab.tabId;
+      await holdUntilShown();
 
-    return answer("selected");
-  });
+      return answer("selected");
+    }
+  );
 
   for (const name of ["computer", "browser_batch", "javascript_tool"]) {
     on("tool.call", { tool: `mcp__Claude_Browser__${name}` }, () => {
@@ -320,12 +343,14 @@ describe("/rex-pane", () => {
     await pass(SECOND);
     await opened;
     world.shown = "diff";
+    world.calls.length = 0;
     const again = run($);
     await pass(SECOND);
 
     expect(await again).toBe("Rex is open.");
     expect(world.shown).toBe("preview");
     expect(world.tabs).toHaveLength(1);
+    expect(world.calls).not.toContain("load page");
   });
 
   test("reuses the page server after closing", async ($, on) => {
@@ -499,6 +524,52 @@ describe("a Rex tab whose page server is gone", () => {
     await pass(20 * SECOND);
 
     expect(world.tabs.map(({ origin }) => origin)).toEqual([secondOrigin]);
+  });
+});
+
+const openThenUnload = async ($: Engine, on: On) => {
+  const made = createWorld(on, { tabs: [{ ...site }] });
+  await boot($);
+  const opened = run($);
+  await made.pass(SECOND);
+  await opened;
+
+  for (const tab of made.world.tabs) {
+    tab.isUnloaded = tab.tabId !== site.tabId;
+  }
+
+  made.world.front = site.tabId;
+  made.world.shown = "none";
+
+  return made;
+};
+
+describe("a Rex tab that came back without its page", () => {
+  test("is loaded and put in front by the first /rex-pane", async ($, on) => {
+    const { pass, stopServer, world } = await openThenUnload($, on);
+    await stopServer();
+    const text = run($);
+    await pass(SECOND);
+
+    expect(await text).toBe("Rex is open.");
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([
+      site.origin,
+      secondOrigin,
+    ]);
+    expect(world.front).toBe("tab-1");
+    expect(world.shown).toBe("preview");
+  });
+
+  test("is loaded when its page server still runs", async ($, on) => {
+    const { pass, world } = await openThenUnload($, on);
+    const text = run($);
+    await pass(SECOND);
+
+    expect(await text).toBe("Rex is open.");
+    expect(world.tabs.at(-1)?.isUnloaded).toBe(false);
+    expect(world.tabs).toHaveLength(2);
+    expect(world.front).toBe("tab-1");
+    expect(world.serverStarts).toBe(1);
   });
 });
 

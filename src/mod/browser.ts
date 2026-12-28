@@ -12,6 +12,11 @@ const pageRef = { key: "page", plugin: "rex-pane" } as const;
 
 type AppCall = Parameters<EngineInterface["tool"]["call"]>[0];
 
+interface Tab {
+  readonly tabId: string;
+  readonly url: string;
+}
+
 const callApp = async ($: EngineInterface, input: AppCall) => {
   const answer = await $.tool.call(input);
 
@@ -41,11 +46,25 @@ const bringForward = async (
   }
 };
 
-const inFront = async ($: EngineInterface, steps: readonly AppCall[]) => {
-  await Promise.all([
-    ...steps.map(async (step) => await callApp($, step)),
-    Promise.allSettled([bringForward($)]),
-  ]);
+const inFront = async ($: EngineInterface, shown: Promise<unknown>) => {
+  await Promise.all([shown, Promise.allSettled([bringForward($)])]);
+};
+
+const selectTab = async ($: EngineInterface, tabId: string) => {
+  await callApp($, { tabId, tool: "mcp__Claude_Browser__tabs_select" });
+};
+
+const loadThenSelect = async ($: EngineInterface, { tabId, url }: Tab) => {
+  await callApp($, { tabId, url, tool: "mcp__Claude_Browser__navigate" });
+  await selectTab($, tabId);
+};
+
+const selectOrLoad = async ($: EngineInterface, tab: Tab) => {
+  try {
+    await selectTab($, tab.tabId);
+  } catch {
+    await loadThenSelect($, tab);
+  }
 };
 
 export const listTabs = async ($: EngineInterface) => {
@@ -80,17 +99,15 @@ export const showPage = async ($: EngineInterface, page: PageServer) => {
   const open = await findPage($);
 
   if (open === null) {
-    await inFront($, [{ url, tool: "mcp__Claude_Browser__preview_start" }]);
+    await inFront(
+      $,
+      callApp($, { url, tool: "mcp__Claude_Browser__preview_start" })
+    );
   } else {
-    const { tabId } = open;
+    const tab = { tabId: open.tabId, url };
     const isCurrent = open.origin === page.origin && open.cwd === cwd;
 
-    await inFront($, [
-      { tabId, tool: "mcp__Claude_Browser__tabs_select" },
-      ...(isCurrent
-        ? []
-        : [{ tabId, url, tool: "mcp__Claude_Browser__navigate" } as const]),
-    ]);
+    await inFront($, isCurrent ? selectOrLoad($, tab) : loadThenSelect($, tab));
   }
 
   await $.state.set(pageRef, { cwd, origin: page.origin });

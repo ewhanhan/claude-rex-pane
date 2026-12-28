@@ -128,6 +128,7 @@ Keep the names `app.ts`, `server.ts`, and `register.ts` for the entries. The bui
 - A read of the history can start inside a character. Rex then returns one U+FFFD for each byte that is left of it. `src/web/history.ts` finds the next whole character before it counts bytes. Rex ends each piece at a whole character.
 - Node can print a warning before the page server prints its address, and the address can come in pieces. `src/mod/server.ts` reads up to the first full line on stdout. It gives up after 10 seconds, or when that line isn't an address.
 - Claude's tools can add prose after their JSON. `src/mod/panes.ts` reads only the JSON part.
+- The app can list a tab without a loaded page, for example after an idle session is opened again. It refuses to select such a tab. `src/mod/browser.ts` loads the page first, and selects the tab after that.
 - Rex can leave out most fields. The schemas in `src/web/api.ts` mark those fields as optional.
 - Rex's settings can be missing or unknown. `src/server/appearance.ts` has a default for each one.
 
