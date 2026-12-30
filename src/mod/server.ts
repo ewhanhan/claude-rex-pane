@@ -24,11 +24,11 @@ export interface PageServer {
 }
 
 export const isRexRunning = async ($: EngineInterface) => {
-  const home = await $.process.run(["printenv", "HOME"]);
+  const home = (await $.env.get("HOME")) ?? "";
 
   try {
     await $.http.fetch("http://localhost/", {
-      socketPath: `${home.stdout.trim()}/${REX_SOCKET}`,
+      socketPath: `${home}/${REX_SOCKET}`,
       timeoutMs: 2000,
     });
 

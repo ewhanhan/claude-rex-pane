@@ -39,6 +39,8 @@ const answer = (text: string) => ({ text, result: text });
 
 const refusal = (text: string) => ({ ...answer(text), isError: true });
 
+const REX_SOCKET = "/Users/me/Library/Application Support/rex/server.sock";
+
 const nothing = (value?: never) => ({ value });
 
 const originOf = (url: string) => new URL(url).origin;
@@ -66,6 +68,8 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
     tabs: [],
     ...options,
   };
+
+  mock.env(on, { HOME: "/Users/me" });
 
   const pass = async (ms: number): Promise<void> => {
     if (ms > 0) {
@@ -112,18 +116,17 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
   on("process.hookEnv", () => ({
     value: { CLAUDE_PLUGIN_DATA: "/data", CLAUDE_PLUGIN_ROOT: "/mod" },
   }));
-  on("process.run", (_$, event) => ({
+  on("process.run", () => ({
     value: {
       exitCode: 0,
       isStderrTruncated: false,
       isStdoutTruncated: false,
       stderr: "",
-      stdout:
-        event.argv[0] === "printenv" ? "/Users/me\n" : `${world.nodeVersion}\n`,
+      stdout: `${world.nodeVersion}\n`,
     },
   }));
-  on("http.fetch", () =>
-    world.hasRex
+  on("http.fetch", (_$, event) =>
+    world.hasRex && event.init?.socketPath === REX_SOCKET
       ? { value: { headers: {}, ok: false, status: 404, text: "" } }
       : { deny: "no socket" }
   );
