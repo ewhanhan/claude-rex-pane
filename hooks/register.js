@@ -1222,6 +1222,7 @@ const greetingSchema = /* @__PURE__ */ object({ url: /* @__PURE__ */ url() });
 const addressFor = ({ url }, { cwd, label }) => `${url}&cwd=${encodeURIComponent(cwd)}&label=${encodeURIComponent(label)}`;
 // src/mod/panes.ts
 const browserSchema = /* @__PURE__ */ object({ tabs: /* @__PURE__ */ array(/* @__PURE__ */ object({
+	isActive: /* @__PURE__ */ optional(/* @__PURE__ */ boolean()),
 	origin: /* @__PURE__ */ nullish(/* @__PURE__ */ string()),
 	tabId: /* @__PURE__ */ string()
 })) });
@@ -1249,6 +1250,7 @@ const isTabShown = (text, tabId) => {
 // src/mod/browser.ts
 const SHOW_RETRY_MS = 25;
 const SHOW_TRIES = 10;
+const BLANK_OR_OPAQUE = /* @__PURE__ */ new Set(["", "null"]);
 const pageRef = {
 	key: "page",
 	plugin: "rex-pane"
@@ -1295,20 +1297,24 @@ const selectOrLoad = async ($, tab) => {
 		await loadThenSelect($, tab);
 	}
 };
+const isReadable = (origin) => BLANK_OR_OPAQUE.has(origin) || URL.canParse(origin ?? "");
 const listTabs = async ($) => {
 	const text = await callApp($, { tool: "mcp__Claude_Browser__tabs_context" });
-	return readBrowserTabs(text).map(({ origin, tabId }) => ({
+	return readBrowserTabs(text).map(({ isActive, origin, tabId }) => ({
+		isActive: isActive === true,
+		isHidden: !isReadable(origin),
 		isRex: origin?.startsWith(`http://rex.localhost:`) ?? false,
 		origin,
 		tabId
 	}));
 };
-const findPage = async ($) => {
-	const { value: previous } = await $.state.get(pageRef);
-	if (previous === void 0) return null;
-	const tab = (await listTabs($)).find(({ origin }) => origin === previous.origin);
+const findPage = async ($, running) => {
+	const { value: saved } = await $.state.get(pageRef);
+	const rexTabs = (await listTabs($)).filter(({ isRex }) => isRex);
+	const tab = rexTabs.find(({ origin }) => origin === running?.origin) ?? rexTabs.find(({ isActive }) => isActive) ?? rexTabs.at(0);
 	return tab === void 0 ? null : {
-		...previous,
+		cwd: tab.origin === saved?.origin ? saved?.cwd : void 0,
+		origin: tab.origin,
 		tabId: tab.tabId
 	};
 };
@@ -1319,7 +1325,7 @@ const addressOf = (page, cwd) => addressFor(page, {
 const showPage = async ($, page) => {
 	const cwd = await $.session.cwd();
 	const url = addressOf(page, cwd);
-	const open = await findPage($);
+	const open = await findPage($, page);
 	if (open === null) await inFront($, callApp($, {
 		url,
 		tool: "mcp__Claude_Browser__preview_start"
@@ -1338,7 +1344,7 @@ const showPage = async ($, page) => {
 	});
 };
 const findShownTab = async ($, page) => {
-	const open = await findPage($);
+	const open = await findPage($, page);
 	if (open === null || open.origin !== page.origin) return null;
 	const layout = await callApp($, { tool: "mcp__ccd_view__get_layout" });
 	return isTabShown(layout, open.tabId) ? open.tabId : null;
@@ -1353,11 +1359,11 @@ const closeShownPage = async ($, page) => {
 	return true;
 };
 const reconnectPage = async ($, getPage) => {
-	const open = await findPage($);
-	if (open === null) return;
+	if (await findPage($) === null) return;
 	const page = await getPage();
-	if (page.origin !== open.origin) {
-		const { cwd, tabId } = open;
+	const open = await findPage($, page);
+	if (open !== null && page.origin !== open.origin) {
+		const { cwd = await $.session.cwd(), tabId } = open;
 		const url = addressOf(page, cwd);
 		await callApp($, {
 			tabId,
@@ -1373,6 +1379,7 @@ const reconnectPage = async ($, getPage) => {
 // src/mod/guard.ts
 const BROWSER = "mcp__Claude_Browser__";
 const BATCH = "browser_batch";
+const ARTIFACT = "html-preview-";
 const NEEDS_NO_TAB = /* @__PURE__ */ new Set([
 	"preview_list",
 	"preview_logs",
@@ -1384,7 +1391,7 @@ const NEEDS_NO_TAB = /* @__PURE__ */ new Set([
 	"tabs_select"
 ]);
 const BROWSER_TOOLS = /^mcp__Claude_Browser__/u;
-const REFUSAL = "The user's own Rex terminal is open in the Browser pane, and Claude's Browser tools must not touch it. Pass the tabId of another tab, or open one with preview_start or tabs_create.";
+const REFUSAL = "The user's own Rex terminal is or may be open in the Browser pane, and Claude's Browser tools must not touch it. Pass the tabId of another tab, or open one with preview_start or tabs_create.";
 const inputSchema = /* @__PURE__ */ object({
 	serverId: /* @__PURE__ */ optional(/* @__PURE__ */ string()),
 	tabId: /* @__PURE__ */ optional(/* @__PURE__ */ string())
@@ -1401,14 +1408,17 @@ const actionsOf = (call) => {
 	}]).filter((action) => !NEEDS_NO_TAB.has(action.name.replace(BROWSER, "")));
 };
 /**
-* Without a tabId a Browser tool acts on the tab in front, which the person can
-* change at any moment, so while Rex is open every call has to name its tab.
+* Without a tabId, or with an empty one, a Browser tool acts on the tab in
+* front, which the person can change at any moment, so while Rex is open every
+* call has to name its tab. A serverId doesn't name one, unless it is an
+* artifact's, which is outside the Browser pane. A tab whose address the app
+* hides could be Rex.
 */
 const reachesRex = async ($, call) => {
 	const actions = actionsOf(call);
 	if (actions.length === 0) return false;
-	const rexTabs = (await listTabs($)).filter(({ isRex }) => isRex).map(({ tabId }) => tabId);
-	return rexTabs.length > 0 && actions.some(({ input: { serverId, tabId } }) => tabId === void 0 ? serverId === void 0 : rexTabs.includes(tabId));
+	const rexTabs = (await listTabs($)).filter(({ isHidden, isRex }) => isHidden || isRex).map(({ tabId }) => tabId);
+	return rexTabs.length > 0 && actions.some(({ input: { serverId = "", tabId = "" } }) => tabId === "" ? !serverId.startsWith(ARTIFACT) : rexTabs.includes(tabId));
 };
 // src/shared/rex-socket.ts
 /** Where Rex listens, from the person's home folder. */
@@ -1423,10 +1433,10 @@ const folders = /* @__PURE__ */ object({
 });
 const nodeVersion = (/* @__PURE__ */ string()).check(/* @__PURE__ */ _regex(/^v\d+\./u));
 const isRexRunning = async ($) => {
-	const home = await $.process.run(["printenv", "HOME"]);
+	const home = await $.env.get("HOME") ?? "";
 	try {
 		await $.http.fetch("http://localhost/", {
-			socketPath: `${home.stdout.trim()}/${REX_SOCKET}`,
+			socketPath: `${home}/${REX_SOCKET}`,
 			timeoutMs: 2e3
 		});
 		return true;
@@ -1509,7 +1519,12 @@ const RECONNECT_TRIES = 5;
 const RETRY_MS = 1e3;
 const SHORT_LIFE_MS = 1e4;
 const NOT_RUNNING = "Rex isn't running. Open the Rex app, then try again. To install Rex, see https://www.superlogical.com/rex/docs/installation";
+const NOT_IN_APP = "/rex-pane works only in the Claude desktop app.";
+const NOT_RECONNECTED = "Rex could not be reconnected. Type /rex-pane to try again.";
 const OUT_OF_SIGHT = "Rex is loaded, but it isn't on screen. Open this chat in the Claude app on the computer it runs on, then type /rex-pane again.";
+const isDesktopApp = async ($) => {
+	return (await $.env.get("CLAUDE_CODE_ENTRYPOINT"))?.startsWith("claude-desktop") ?? false;
+};
 const getServer = async ($, pane) => {
 	const startedAt = await $.clock.now();
 	pane.server ??= startServer($, async () => {
@@ -1524,7 +1539,11 @@ const getServer = async ($, pane) => {
 	}
 };
 const reconnect = async ($, pane, attempt = 0) => {
-	pane.reconnecting = reconnectPage($, async () => await getServer($, pane));
+	const tab = { isOpen: false };
+	pane.reconnecting = reconnectPage($, async () => {
+		tab.isOpen = true;
+		return await getServer($, pane);
+	});
 	try {
 		await pane.reconnecting;
 	} catch (error) {
@@ -1532,9 +1551,11 @@ const reconnect = async ($, pane, attempt = 0) => {
 		if (attempt < RECONNECT_TRIES) $.clock.after(RETRY_MS * 2 ** attempt, () => {
 			reconnect($, pane, attempt + 1);
 		});
+		else if (tab.isOpen) $.ui.toast(NOT_RECONNECTED);
 	}
 };
 const toggle = async ($, pane) => {
+	if (!await isDesktopApp($)) return NOT_IN_APP;
 	await Promise.allSettled([pane.reconnecting]);
 	try {
 		const [server] = await Promise.allSettled([pane.server]);
@@ -1553,7 +1574,7 @@ const register = (on) => {
 		server: null
 	};
 	on("session.start", async ($, e, next) => {
-		reconnect($, pane);
+		if (await isDesktopApp($)) reconnect($, pane);
 		await $.command.register({
 			description: "Open Rex, or close it again",
 			immediate: true,
