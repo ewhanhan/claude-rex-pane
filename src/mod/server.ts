@@ -6,6 +6,9 @@ import type { Greeting } from "../shared/page-protocol.ts";
 import { REX_SOCKET } from "../shared/rex-socket.ts";
 
 const NODE_MAJOR = 22;
+const REX_APP = "com.superlogical.rex";
+const REX_START_TRIES = 20;
+const REX_START_MS = 500;
 const START_MS = 10_000;
 
 const NO_OUTPUT =
@@ -35,6 +38,29 @@ export const isRexRunning = async ($: EngineInterface) => {
     return true;
   } catch {
     return false;
+  }
+};
+
+const waitForRex = async (
+  $: EngineInterface,
+  triesLeft = REX_START_TRIES
+): Promise<void> => {
+  if (triesLeft > 0 && !(await isRexRunning($))) {
+    await $.clock.sleep(REX_START_MS);
+    await waitForRex($, triesLeft - 1);
+  }
+};
+
+export const startRex = async ($: EngineInterface) => {
+  const { exitCode } = await $.process.run([
+    "/usr/bin/open",
+    "-g",
+    "-b",
+    REX_APP,
+  ]);
+
+  if (exitCode === 0) {
+    await waitForRex($);
   }
 };
 

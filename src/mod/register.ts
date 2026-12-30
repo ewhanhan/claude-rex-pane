@@ -1,32 +1,30 @@
 import type { EngineInterface, Register } from "claude-code";
 
 import {
+  CLOSED,
+  drawAnswer,
+  NOT_IN_APP,
+  NOT_OPENED,
+  NOT_RUNNING,
+  OPENED,
+  OUT_OF_SIGHT,
+} from "./answer.ts";
+import type { WayOut } from "./answer.ts";
+import {
   closeShownPage,
   findShownTab,
   reconnectPage,
   showPage,
 } from "./browser.ts";
 import { BROWSER_TOOLS, reachesRex, REFUSAL } from "./guard.ts";
-import { isRexRunning, startServer } from "./server.ts";
+import { isRexRunning, startRex, startServer } from "./server.ts";
 import type { PageServer } from "./server.ts";
 
 const RECONNECT_TRIES = 5;
 const RETRY_MS = 1000;
 const SHORT_LIFE_MS = 10_000;
 
-const OPENED = "Terminal opened";
-
-const CLOSED = "Terminal closed, session still running";
-
-const NOT_RUNNING =
-  "Rex isn't running. Open the Rex app, then try again. To install Rex, see https://www.superlogical.com/rex/docs/installation";
-
-const NOT_IN_APP = "/rex-pane works only in the Claude desktop app.";
-
 const NOT_RECONNECTED = "Couldn’t reconnect. Type /rex-pane to try again.";
-
-const OUT_OF_SIGHT =
-  "Rex is loaded, but it isn't on screen. Open this chat in the Claude app on the computer it runs on, then type /rex-pane again.";
 
 interface RexPane {
   reconnecting: Promise<void> | null;
@@ -83,7 +81,50 @@ const reconnect = async ($: EngineInterface, pane: RexPane, attempt = 0) => {
   }
 };
 
-const toggle = async ($: EngineInterface, pane: RexPane) => {
+const open = async ($: EngineInterface, pane: RexPane) => {
+  if (!(await isRexRunning($))) {
+    return NOT_RUNNING;
+  }
+
+  const page = await getServer($, pane);
+  await showPage($, page);
+
+  const shownTab = await findShownTab($, page);
+
+  return shownTab === null ? OUT_OF_SIGHT : OPENED;
+};
+
+const close = async ($: EngineInterface, pane: RexPane) => {
+  const [server] = await Promise.allSettled([pane.server]);
+
+  return (
+    server.status === "fulfilled" &&
+    server.value !== null &&
+    (await closeShownPage($, server.value))
+  );
+};
+
+const carryOut = async (
+  $: EngineInterface,
+  pane: RexPane,
+  wish: WayOut | "toggle"
+) => {
+  if (wish === "toggle" && (await close($, pane))) {
+    return CLOSED;
+  }
+
+  if (wish === "Open Rex") {
+    await startRex($);
+  }
+
+  return await open($, pane);
+};
+
+const answer = async (
+  $: EngineInterface,
+  pane: RexPane,
+  wish: WayOut | "toggle"
+) => {
   if (!(await isDesktopApp($))) {
     return NOT_IN_APP;
   }
@@ -91,28 +132,9 @@ const toggle = async ($: EngineInterface, pane: RexPane) => {
   await Promise.allSettled([pane.reconnecting]);
 
   try {
-    const [server] = await Promise.allSettled([pane.server]);
-
-    if (
-      server.status === "fulfilled" &&
-      server.value !== null &&
-      (await closeShownPage($, server.value))
-    ) {
-      return CLOSED;
-    }
-
-    if (!(await isRexRunning($))) {
-      return NOT_RUNNING;
-    }
-
-    const page = await getServer($, pane);
-    await showPage($, page);
-
-    const shownTab = await findShownTab($, page);
-
-    return shownTab === null ? OUT_OF_SIGHT : OPENED;
+    return await carryOut($, pane, wish);
   } catch (error) {
-    return `Rex could not be opened. ${String(error)}`;
+    return `${NOT_OPENED} ${String(error)}`;
   }
 };
 
@@ -144,7 +166,7 @@ export const register: Register = (on) => {
   );
 
   on("command.run", { command: "rex-pane" }, async ($) => {
-    const text = await toggle($, pane);
+    const text = await answer($, pane, "toggle");
 
     if (text !== OPENED && text !== CLOSED) {
       return { text };
@@ -154,4 +176,16 @@ export const register: Register = (on) => {
 
     return {};
   });
+
+  on(
+    "ui.render",
+    { component: "CommandOutput", props: { command: "rex-pane" } },
+    async ($, row, draw) =>
+      await drawAnswer(
+        $,
+        row,
+        draw,
+        async (wayOut) => await answer($, pane, wayOut)
+      )
+  );
 };

@@ -22,9 +22,10 @@ interface World {
   closedServers: number;
   readonly entrypoint: string;
   front: string;
-  readonly hasRex: boolean;
+  hasRex: boolean;
   readonly hasServer: boolean;
   isOnScreen: boolean;
+  readonly isRexInstalled: boolean;
   readonly isServerStuck: boolean;
   isServerUp: boolean;
   isStateLost: boolean;
@@ -45,6 +46,8 @@ const refusal = (text: string) => ({ ...answer(text), isError: true });
 
 const REX_SOCKET = "/Users/me/Library/Application Support/rex/server.sock";
 
+const START_REX = "/usr/bin/open -g -b com.superlogical.rex";
+
 const nothing = (value?: never) => ({ value });
 
 const originOf = (url: string) => new URL(url).origin;
@@ -62,6 +65,7 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
     hasRex: true,
     hasServer: true,
     isOnScreen: true,
+    isRexInstalled: true,
     isServerStuck: false,
     isServerUp: false,
     isStateLost: false,
@@ -124,6 +128,11 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
   on("session.start", (_$, event) => ({ cwd: event.cwd }));
   on("session.cwd", () => ({ value: "/Users/me/dev/app" }));
   on("ui.log", () => nothing());
+  on("ui.render", { component: "CommandOutput" }, ($, event) => {
+    const { Text } = $.ui.resolve(event);
+
+    return Text({ children: event.props.text });
+  });
   on("ui.toast", (_$, event) => {
     world.toasts.push(event.text);
 
@@ -137,15 +146,24 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
   on("process.hookEnv", () => ({
     value: { CLAUDE_PLUGIN_DATA: "/data", CLAUDE_PLUGIN_ROOT: "/mod" },
   }));
-  on("process.run", () => ({
-    value: {
-      exitCode: 0,
-      isStderrTruncated: false,
-      isStdoutTruncated: false,
-      stderr: "",
-      stdout: `${world.nodeVersion}\n`,
-    },
-  }));
+  on("process.run", (_$, event) => {
+    const isStart = event.argv.join(" ") === START_REX;
+
+    if (isStart) {
+      world.calls.push("start Rex");
+      world.hasRex = world.isRexInstalled;
+    }
+
+    return {
+      value: {
+        exitCode: isStart && !world.isRexInstalled ? 1 : 0,
+        isStderrTruncated: false,
+        isStdoutTruncated: false,
+        stderr: "",
+        stdout: `${world.nodeVersion}\n`,
+      },
+    };
+  });
   on("http.fetch", (_$, event) =>
     world.hasRex && event.init?.socketPath === REX_SOCKET
       ? { value: { headers: {}, ok: false, status: 404, text: "" } }
@@ -332,6 +350,14 @@ const run = async ($: Engine, world: World) => {
   return text ?? world.toasts.slice(earlier).join("\n");
 };
 
+const showAnswer = async ($: Engine, text = "", command = "rex-pane") =>
+  await $.ui.mount({
+    component: "CommandOutput",
+    plugin: "rex-pane",
+    props: { command, text, args: "", isErrored: false },
+    surface: "desktop",
+  });
+
 const site = { origin: "https://example.com", tabId: "site" };
 const firstOrigin = `http://rex.localhost:${FIRST_PORT + 1}`;
 const secondOrigin = `http://rex.localhost:${FIRST_PORT + 2}`;
@@ -478,6 +504,85 @@ describe("/rex-pane", () => {
     expect(text).toContain("Rex could not be opened.");
     expect(text).toContain("install the mod again");
     expect(world.closedServers).toBe(1);
+  });
+});
+
+describe("the button under a problem", () => {
+  test("starts the Rex app and opens Rex", async ($, on) => {
+    const { pass, world } = createWorld(on, { hasRex: false });
+    await boot($);
+    const row = await showAnswer($, await run($, world));
+    const pressed = row.press({ key: "Open Rex" });
+    await pass(2 * SECOND);
+    await pressed;
+
+    expect(world.calls).toContain("start Rex");
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([firstOrigin]);
+    expect(world.shown).toBe("preview");
+    expect(await row.find({ type: "Button" })).toBeUndefined();
+    expect(await row.find({ text: "Terminal opened" })).toBeDefined();
+  });
+
+  test("stays, with the way to install Rex, when Rex is not installed", async ($, on) => {
+    const { pass, world } = createWorld(on, {
+      hasRex: false,
+      isRexInstalled: false,
+    });
+
+    await boot($);
+    const row = await showAnswer($, await run($, world));
+    const pressed = row.press({ key: "Open Rex" });
+    await pass(20 * SECOND);
+    await pressed;
+
+    expect(await row.find({ text: /docs\/installation/u })).toBeDefined();
+    expect(await row.find({ type: "Button" })).toBeDefined();
+    expect(world.tabs).toEqual([]);
+  });
+
+  test("tries again after an error", async ($, on) => {
+    const { pass, world } = createWorld(on, {
+      printsFirst: [{ stream: "stdout", text: "hello there\n" }],
+    });
+
+    await boot($);
+    const row = await showAnswer($, await run($, world));
+    const pressed = row.press({ key: "Try again" });
+    await pass(2 * SECOND);
+    await pressed;
+
+    expect(world.shown).toBe("preview");
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([secondOrigin]);
+    expect(world.calls).not.toContain("start Rex");
+  });
+
+  test("never closes Rex when it is already open", async ($, on) => {
+    const { pass, world } = createWorld(on);
+    await boot($);
+    const opened = run($, world);
+    await pass(SECOND);
+    await opened;
+
+    const row = await showAnswer($, "Rex could not be opened. Error: old");
+    const pressed = row.press({ key: "Try again" });
+    await pass(2 * SECOND);
+    await pressed;
+
+    expect(world.shown).toBe("preview");
+    expect(world.tabs).toHaveLength(1);
+  });
+
+  test("is missing where it can't help", async ($, on) => {
+    createWorld(on);
+
+    const buttons = await Promise.all(
+      [
+        await showAnswer($, "/rex-pane works only in the Claude desktop app."),
+        await showAnswer($, "Rex could not be opened. Error: x", "other"),
+      ].map(async (row) => await row.find({ type: "Button" }))
+    );
+
+    expect(buttons).toEqual([undefined, undefined]);
   });
 });
 
