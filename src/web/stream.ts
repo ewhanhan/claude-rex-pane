@@ -1,5 +1,6 @@
 import { jsonText, streamMessage } from "./api.ts";
 import type { StreamMessage } from "./api.ts";
+import { COLORS_END } from "./rex/snapshot.ts";
 
 const ESC = 0x1b;
 const BACKSLASH = 0x5c;
@@ -12,6 +13,8 @@ const decoder = new TextDecoder();
 export interface StreamHandlers {
   readonly message: (message: StreamMessage) => void;
   readonly output: (bytes: Uint8Array) => void;
+  /** Gets the start of the snapshot, before the first message. */
+  readonly snapshot: (start: Uint8Array) => void;
 }
 
 interface Scanning {
@@ -99,9 +102,13 @@ export const createStreamParser = (nonce: string, handlers: StreamHandlers) => {
   const empty = new Uint8Array(0);
   let state: Collecting | Scanning = { kind: "scanning", tail: empty };
   let pastSnapshot = false;
+  let snapshot: Uint8Array = empty;
 
   const emit = (bytes: Uint8Array) => {
-    if (pastSnapshot && bytes.length > 0) {
+    if (!pastSnapshot) {
+      const missing = COLORS_END - snapshot.length;
+      snapshot = concat(snapshot, bytes.slice(0, missing));
+    } else if (bytes.length > 0) {
       handlers.output(bytes);
     }
   };
@@ -142,7 +149,11 @@ export const createStreamParser = (nonce: string, handlers: StreamHandlers) => {
       return empty;
     }
 
-    pastSnapshot = true;
+    if (!pastSnapshot) {
+      pastSnapshot = true;
+      handlers.snapshot(snapshot);
+    }
+
     state = { kind: "scanning", tail: empty };
 
     const { data: message } = framedMessage.safeParse(

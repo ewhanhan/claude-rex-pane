@@ -10,6 +10,7 @@ import {
 import { createFeed } from "./feed.ts";
 import type { ChannelHandlers, FeedStatus } from "./feed.ts";
 import { RexError } from "./rex/errors.ts";
+import { snapshotWith } from "./rex/snapshot.fixture.ts";
 
 const NONCE = 7n;
 
@@ -34,6 +35,7 @@ const HISTORY_AND_EXIT = `\u001Bc\u001B[?2026hHISTORY${EXIT}\u001B[?2026l`;
 
 const resize = framed({ cols: 80, rows: 24, type: "resize" });
 const exit = framed({ exit_code: 3, type: "child_exited" });
+const theme = framed({ background: "#272a38", type: "theme" });
 
 interface FakeChannel extends ChannelHandlers {
   closed: boolean;
@@ -212,6 +214,21 @@ describe("terminal feed", () => {
     expect(world.writes).toStrictEqual([SCREEN, SCREEN, HISTORY, "tail"]);
     expect(world.sizes).toStrictEqual([[80, 24]]);
     expect(world.statuses).toStrictEqual(["connecting", "live"]);
+  });
+
+  it("sets the colors that a program changed after the theme", async () => {
+    const { channel, paint, writes } = await started();
+    channel().onMessage(snapshotWith({ background: [0x33, 0x11, 0x22] }));
+    channel().onMessage(resize);
+    channel().onMessage(theme);
+    await paint();
+
+    expect(writes).toStrictEqual([
+      SCREEN,
+      "theme #272a38",
+      "\u001Bc\u001B]11;#331122\u001B\\SCREEN",
+      HISTORY,
+    ]);
   });
 
   it("shows the screen before the stream has sent anything", async () => {

@@ -22,14 +22,6 @@ Rex puts the `|` in the third column, and the pane puts it in the fifth. The two
 
 Expected: the pane joins the parts as Rex does. The rules in `src/web/widths.ts` can't do this alone, because xterm.js doesn't tell them what is in the cell before the cursor.
 
-### 30. Colors that a program set are lost when the pane opens again
-
-A program can change the terminal's colors with OSC 4, 10, 11, and 12. The pane follows these while it is open. When you open it again, it shows the normal theme, but Rex still has the changed colors.
-
-To show it, run `printf '\e]11;#331122\e\\'`, then load the page again. The background goes back to the theme's color. A program that asks Rex for the background still gets `3333/1111/2222`.
-
-Expected: the pane shows the colors that Rex has. Rex offers only a part of them. `format` with `extra_palette` returns the 256 colors of OSC 4, but not the foreground, background, and cursor. The 256 commands would also come with every copy of the screen, and xterm.js redraws its styles for each one. Measure that first.
-
 ### 23. Closed terminals stay in the title map
 
 `readProgram` in `src/web/core/update.ts` adds to `titles`, and nothing removes a title. The map keeps one short entry for each closed terminal until the page is loaded again.

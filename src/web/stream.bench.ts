@@ -37,6 +37,9 @@ const handlers: StreamHandlers = {
   output: (bytes) => {
     seen.bytes += bytes.length;
   },
+  snapshot: (start) => {
+    seen.bytes += start.length;
+  },
 };
 
 const split = (payload: Uint8Array, size: number) =>

@@ -1,6 +1,7 @@
 import type { StreamMessage, ThemeMessage } from "./api.ts";
 import { RexError } from "./rex/errors.ts";
 import { readWelcome, resumeHello, ticketHello } from "./rex/handshake.ts";
+import { programColors } from "./rex/snapshot.ts";
 import { createStreamParser } from "./stream.ts";
 
 const FLOOD_BYTES = 8 * 1024 * 1024;
@@ -50,6 +51,7 @@ interface FeedOptions {
 
 interface Stream {
   changed: boolean;
+  colors: string;
   dead: boolean;
   exitLine: string;
   paintScheduled: boolean;
@@ -302,12 +304,16 @@ class Feed {
       output: (bytes) => {
         this.accept(stream, bytes);
       },
+      snapshot: (start) => {
+        stream.colors = programColors(start);
+      },
     });
 
     const stream: Stream = {
       push,
       token,
       changed: false,
+      colors: "",
       dead: false,
       exitLine: "",
       paintScheduled: false,
@@ -415,7 +421,7 @@ class Feed {
       return;
     }
 
-    this.options.screen.write(`${RESET}${content}`);
+    this.options.screen.write(`${RESET}${stream.colors}${content}`);
     const queued = stream.queue ?? [];
     stream.queue = null;
     stream.queuedBytes = 0;
