@@ -59,7 +59,7 @@ const xtermFix = {
       for (const { fixed, issue, shipped } of xtermFixes) {
         if (!code.includes(shipped)) {
           throw new Error(
-            `xterm.js changed. See issue ${issue} in REMAINING-ISSUES.md to check if its fix is still needed.`
+            `xterm.js changed. See issue ${issue} in docs/REMAINING-ISSUES.md to check if its fix is still needed.`
           );
         }
 
