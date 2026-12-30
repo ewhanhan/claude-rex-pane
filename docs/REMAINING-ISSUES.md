@@ -22,6 +22,30 @@ Rex puts the `|` in the third column, and the pane puts it in the fifth. The two
 
 Expected: the pane joins the parts as Rex does. The rules in `src/web/widths.ts` can't do this alone, because xterm.js doesn't tell them what is in the cell before the cursor.
 
+### 33. A full reset keeps the palette that a program set
+
+At `ESC c`, Rex takes back the colors that a program set with OSC 4. It keeps the foreground, background, and cursor. xterm.js keeps all of them, so an open pane shows the changed palette until it opens again.
+
+To show it, run these commands while the pane is open:
+
+```bash
+printf '\e]4;1;#123456\e\\'
+printf '\ec'
+printf '\e[31mred\e[0m\n'
+```
+
+The word is dark blue. After you load the page again, it has the theme's red.
+
+Expected: the reset takes back the palette in the pane too. The pane also writes `ESC c` itself, before each copy of the screen in `src/web/feed.ts`. Those must not take back the palette.
+
+### 34. A color that a program sets while the pane opens can be lost
+
+`readScreen` in `src/web/feed.ts` reads the screen again when output arrives meanwhile, up to five times. It drops the earlier output, because the next copy of the screen has that text. The copy doesn't have the colors, so a color command in the dropped output is lost until the pane opens again.
+
+To show it, write a test in `src/web/feed.test.ts` that uses `during` to send `\u001B]11;#331122\u001B\\` once, while the screen is read. The command is in none of the `writes`.
+
+Expected: the pane sets the color.
+
 ### 23. Closed terminals stay in the title map
 
 `readProgram` in `src/web/core/update.ts` adds to `titles`, and nothing removes a title. The map keeps one short entry for each closed terminal until the page is loaded again.
