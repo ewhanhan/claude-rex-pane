@@ -318,15 +318,18 @@ const boot = async ($: Engine) => {
   });
 };
 
-const run = async ($: Engine) => {
-  const { text } = await $.command.run({
-    args: "",
-    command: "rex-pane",
-    origin: { kind: "composer" },
-    presentation: { columns: 80, isFullscreen: false },
-  });
+const typed = {
+  args: "",
+  command: "rex-pane",
+  origin: { kind: "composer" },
+  presentation: { columns: 80, isFullscreen: false },
+} as const;
 
-  return text;
+const run = async ($: Engine, world: World) => {
+  const earlier = world.toasts.length;
+  const { text } = await $.command.run(typed);
+
+  return text ?? world.toasts.slice(earlier).join("\n");
 };
 
 const site = { origin: "https://example.com", tabId: "site" };
@@ -350,7 +353,7 @@ describe("/rex-pane", () => {
   test("opens Rex without waiting for the call the app holds", async ($, on) => {
     const { pass, world } = createWorld(on);
     await boot($);
-    const text = run($);
+    const text = run($, world);
     await pass(HELD_MS / 2);
 
     expect(world.shown).toBe("preview");
@@ -358,37 +361,53 @@ describe("/rex-pane", () => {
 
     await pass(SECOND);
 
-    expect(await text).toBe("Rex is open.");
+    expect(await text).toBe("Terminal opened");
+  });
+
+  test("leaves no answer in the chat when it works", async ($, on) => {
+    const { pass, world } = createWorld(on);
+    await boot($);
+    const opened = $.command.run(typed);
+    await pass(SECOND);
+
+    const closed = opened.then(async () => await $.command.run(typed));
+    await pass(SECOND);
+
+    expect(await Promise.all([opened, closed])).toEqual([{}, {}]);
+    expect(world.toasts).toEqual([
+      "Terminal opened",
+      "Terminal closed, session still running",
+    ]);
   });
 
   test("closes Rex again and leaves the browser's own page", async ($, on) => {
     const { pass, world } = createWorld(on, { tabs: [site] });
     await boot($);
-    const opened = run($);
+    const opened = run($, world);
     await pass(SECOND);
     await opened;
 
     expect(world.tabs).toHaveLength(2);
 
-    const closed = run($);
+    const closed = run($, world);
     await pass(SECOND);
 
-    expect(await closed).toContain("Rex is closed here.");
+    expect(await closed).toBe("Terminal closed, session still running");
     expect(world.tabs).toEqual([site]);
   });
 
   test("brings Rex back to the front when it is hidden", async ($, on) => {
     const { pass, world } = createWorld(on);
     await boot($);
-    const opened = run($);
+    const opened = run($, world);
     await pass(SECOND);
     await opened;
     world.shown = "diff";
     world.calls.length = 0;
-    const again = run($);
+    const again = run($, world);
     await pass(SECOND);
 
-    expect(await again).toBe("Rex is open.");
+    expect(await again).toBe("Terminal opened");
     expect(world.shown).toBe("preview");
     expect(world.tabs).toHaveLength(1);
     expect(world.calls).not.toContain("load page");
@@ -397,17 +416,17 @@ describe("/rex-pane", () => {
   test("says that Rex is out of sight, then shows it once the chat is on screen", async ($, on) => {
     const { pass, world } = createWorld(on, { isOnScreen: false });
     await boot($);
-    const text = run($);
+    const text = run($, world);
     await pass(SECOND);
 
     expect(await text).toContain("Rex is loaded, but it isn't on screen.");
     expect(world.tabs).toHaveLength(1);
 
     world.isOnScreen = true;
-    const again = run($);
+    const again = run($, world);
     await pass(SECOND);
 
-    expect(await again).toBe("Rex is open.");
+    expect(await again).toBe("Terminal opened");
     expect(world.shown).toBe("preview");
     expect(world.tabs).toHaveLength(1);
   });
@@ -416,23 +435,23 @@ describe("/rex-pane", () => {
     const { pass, world } = createWorld(on);
     await boot($);
 
-    const opened = run($);
+    const opened = run($, world);
     await pass(SECOND);
     await opened;
-    const closed = run($);
+    const closed = run($, world);
     await pass(SECOND);
     await closed;
-    const again = run($);
+    const again = run($, world);
     await pass(SECOND);
 
-    expect(await again).toBe("Rex is open.");
+    expect(await again).toBe("Terminal opened");
     expect(world.serverStarts).toBe(1);
   });
 
   test("says what to do when Rex is not running or not installed", async ($, on) => {
     const { world } = createWorld(on, { hasRex: false });
     await boot($);
-    const text = await run($);
+    const text = await run($, world);
 
     expect(text).toContain("Open the Rex app");
     expect(text).toContain(
@@ -444,7 +463,7 @@ describe("/rex-pane", () => {
   test("says what to do when Node is too old", async ($, on) => {
     const { world } = createWorld(on, { nodeVersion: "v20.19.0" });
     await boot($);
-    const text = await run($);
+    const text = await run($, world);
 
     expect(text).toContain("Node 22 or newer was not found.");
     expect(text).toContain("https://nodejs.org");
@@ -454,7 +473,7 @@ describe("/rex-pane", () => {
   test("says what to do when the page server stops without a word", async ($, on) => {
     const { world } = createWorld(on, { hasServer: false });
     await boot($);
-    const text = await run($);
+    const text = await run($, world);
 
     expect(text).toContain("Rex could not be opened.");
     expect(text).toContain("install the mod again");
@@ -472,10 +491,10 @@ describe("the start of the page server", () => {
     });
 
     await boot($);
-    const text = run($);
+    const text = run($, world);
     await pass(SECOND);
 
-    expect(await text).toBe("Rex is open.");
+    expect(await text).toBe("Terminal opened");
     expect(world.tabs.map(({ origin }) => origin)).toEqual([firstOrigin]);
     expect(world.closedServers).toBe(0);
   });
@@ -490,10 +509,10 @@ describe("the start of the page server", () => {
     });
 
     await boot($);
-    const text = run($);
+    const text = run($, world);
     await pass(SECOND);
 
-    expect(await text).toBe("Rex is open.");
+    expect(await text).toBe("Terminal opened");
     expect(world.tabs.map(({ origin }) => origin)).toEqual([firstOrigin]);
   });
 
@@ -504,7 +523,7 @@ describe("the start of the page server", () => {
     });
 
     await boot($);
-    const text = await run($);
+    const text = await run($, world);
 
     expect(text).toContain("Error: no page folder");
     expect(text).not.toContain("install the mod again");
@@ -519,13 +538,13 @@ describe("the start of the page server", () => {
 
       await boot($);
 
-      expect(await run($)).toContain(line);
+      expect(await run($, world)).toContain(line);
       expect(world.closedServers).toBe(1);
 
-      const again = run($);
+      const again = run($, world);
       await pass(SECOND);
 
-      expect(await again).toBe("Rex is open.");
+      expect(await again).toBe("Terminal opened");
       expect(world.serverStarts).toBe(2);
     });
   }
@@ -537,7 +556,7 @@ describe("the start of the page server", () => {
     });
 
     await boot($);
-    const text = run($);
+    const text = run($, world);
     await pass(9 * SECOND);
 
     expect(world.closedServers).toBe(0);
@@ -553,7 +572,7 @@ describe("a Rex tab whose page server is gone", () => {
   test("reconnects in place when the mod loads again", async ($, on) => {
     const { pass, stopServer, world } = createWorld(on);
     await boot($);
-    const opened = run($);
+    const opened = run($, world);
     await pass(SECOND);
     await opened;
     await stopServer();
@@ -570,7 +589,7 @@ describe("a Rex tab whose page server is gone", () => {
   test("is retried until the app's Browser tools are ready", async ($, on) => {
     const { pass, stopServer, world } = createWorld(on);
     await boot($);
-    const opened = run($);
+    const opened = run($, world);
     await pass(SECOND);
     await opened;
     await stopServer();
@@ -589,7 +608,7 @@ describe("a Rex tab whose page server is gone", () => {
 const openThenUnload = async ($: Engine, on: On) => {
   const made = createWorld(on, { tabs: [{ ...site }] });
   await boot($);
-  const opened = run($);
+  const opened = run($, made.world);
   await made.pass(SECOND);
   await opened;
 
@@ -607,10 +626,10 @@ describe("a Rex tab that came back without its page", () => {
   test("is loaded and put in front by the first /rex-pane", async ($, on) => {
     const { pass, stopServer, world } = await openThenUnload($, on);
     await stopServer();
-    const text = run($);
+    const text = run($, world);
     await pass(SECOND);
 
-    expect(await text).toBe("Rex is open.");
+    expect(await text).toBe("Terminal opened");
     expect(world.tabs.map(({ origin }) => origin)).toEqual([
       site.origin,
       secondOrigin,
@@ -621,10 +640,10 @@ describe("a Rex tab that came back without its page", () => {
 
   test("is loaded when its page server still runs", async ($, on) => {
     const { pass, world } = await openThenUnload($, on);
-    const text = run($);
+    const text = run($, world);
     await pass(SECOND);
 
-    expect(await text).toBe("Rex is open.");
+    expect(await text).toBe("Terminal opened");
     expect(world.tabs.at(-1)?.isUnloaded).toBe(false);
     expect(world.tabs).toHaveLength(2);
     expect(world.front).toBe("tab-1");
@@ -658,10 +677,10 @@ describe("a Rex tab that an earlier process opened", () => {
     });
 
     await boot($);
-    const text = run($);
+    const text = run($, world);
     await pass(2 * SECOND);
 
-    expect(await text).toBe("Rex is open.");
+    expect(await text).toBe("Terminal opened");
     expect(world.tabs.map(({ tabId }) => tabId)).toEqual(["old-rex", "site"]);
     expect(world.front).toBe("old-rex");
     expect(world.shown).toBe("preview");
@@ -705,45 +724,45 @@ describe("a Rex tab after /clear", () => {
   test("still closes with /rex-pane", async ($, on) => {
     const { pass, world } = createWorld(on, { tabs: [{ ...site }] });
     await boot($);
-    const opened = run($);
+    const opened = run($, world);
     await pass(SECOND);
     await opened;
     world.isStateLost = true;
-    const closed = run($);
+    const closed = run($, world);
     await pass(SECOND);
 
-    expect(await closed).toContain("Rex is closed here.");
+    expect(await closed).toBe("Terminal closed, session still running");
     expect(world.tabs).toEqual([site]);
   });
 
   test("closes, and not an older Rex tab beside it", async ($, on) => {
     const { pass, world } = createWorld(on);
     await boot($);
-    const opened = run($);
+    const opened = run($, world);
     await pass(SECOND);
     await opened;
     world.tabs.unshift({ ...oldRex });
     world.isStateLost = true;
-    const closed = run($);
+    const closed = run($, world);
     await pass(SECOND);
 
-    expect(await closed).toContain("Rex is closed here.");
+    expect(await closed).toBe("Terminal closed, session still running");
     expect(world.tabs).toEqual([oldRex]);
   });
 
   test("is loaded again when it is hidden, for the current folder", async ($, on) => {
     const { pass, world } = createWorld(on);
     await boot($);
-    const opened = run($);
+    const opened = run($, world);
     await pass(SECOND);
     await opened;
     world.isStateLost = true;
     world.shown = "diff";
     world.calls.length = 0;
-    const again = run($);
+    const again = run($, world);
     await pass(SECOND);
 
-    expect(await again).toBe("Rex is open.");
+    expect(await again).toBe("Terminal opened");
     expect(world.calls).toContain("load page");
     expect(world.tabs).toHaveLength(1);
     expect(world.shown).toBe("preview");
@@ -764,8 +783,9 @@ describe("a Rex tab that can't be reconnected", () => {
 
     await pass(40 * SECOND);
 
-    expect(world.toasts).toHaveLength(1);
-    expect(world.toasts[0]).toContain("/rex-pane");
+    expect(world.toasts).toEqual([
+      "Couldn’t reconnect. Type /rex-pane to try again.",
+    ]);
   });
 
   test("is not reported when the tabs can't be read", async ($, on) => {
@@ -787,7 +807,7 @@ describe("outside the Claude desktop app", () => {
     await boot($);
     await pass(5 * SECOND);
 
-    expect(await run($)).toContain("only in the Claude desktop app");
+    expect(await run($, world)).toContain("only in the Claude desktop app");
     expect(world.calls).toEqual([]);
     expect(world.serverStarts).toBe(0);
   });
@@ -797,7 +817,7 @@ describe("a page server that stops", () => {
   test("is replaced, and the pane goes on where it was", async ($, on) => {
     const { pass, stopServer, world } = createWorld(on);
     await boot($);
-    const opened = run($);
+    const opened = run($, world);
     await pass(60 * SECOND);
     await opened;
     world.shown = "diff";
@@ -813,7 +833,7 @@ describe("a page server that stops", () => {
   test("is left alone when it stops right away, until /rex-pane", async ($, on) => {
     const { pass, stopServer, world } = createWorld(on);
     await boot($);
-    const opened = run($);
+    const opened = run($, world);
     await pass(SECOND);
     await opened;
     await stopServer();
@@ -821,17 +841,17 @@ describe("a page server that stops", () => {
 
     expect(world.serverStarts).toBe(1);
 
-    const again = run($);
+    const again = run($, world);
     await pass(SECOND);
 
-    expect(await again).toBe("Rex is open.");
+    expect(await again).toBe("Terminal opened");
     expect(world.tabs.map(({ origin }) => origin)).toEqual([secondOrigin]);
   });
 
   test("keeps its sessions in the mod's own folder", async ($, on) => {
     const { pass, world } = createWorld(on);
     await boot($);
-    const opened = run($);
+    const opened = run($, world);
     await pass(SECOND);
     await opened;
 
@@ -844,7 +864,7 @@ const typing = { action: "type", text: "rm -rf ." };
 const openBesideSite = async ($: Engine, on: On) => {
   const made = createWorld(on, { tabs: [{ ...site }] });
   await boot($);
-  const opened = run($);
+  const opened = run($, made.world);
   await made.pass(SECOND);
   await opened;
   made.world.calls.length = 0;

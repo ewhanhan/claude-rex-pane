@@ -57,6 +57,7 @@ Keep `bench` and `src/server` in separate configs. `bench` loads the types of xt
 - The pane keeps its own current tab, focus, and zoom. It never changes Rex's, because that would also move the user's Rex app.
 - A hidden page never creates a Rex session. Otherwise every folder opened in Claude would get one.
 - The mod opens or closes the pane only for `/rex-pane`. It may reload a tab that is already open, when the page server has a new address.
+- When `/rex-pane` works, the mod shows a toast and leaves no answer in the chat. A problem stays in the chat, because the person may need time to read it.
 - Claude's Browser tools must not touch the Rex tab, because they could type into the user's shell. `src/mod/guard.ts` refuses those calls. The mod also refuses a call when that check fails. The app can hide a tab's address, and such a tab could be Rex, so the mod refuses calls on it too. A call that names no tab acts on the tab in front, so the mod refuses it while Rex is open. A `serverId` doesn't name a tab.
 - The mod works only in the Claude desktop app, because other places have no Browser pane. Elsewhere it starts nothing, and `/rex-pane` says where it works. `src/mod/register.ts` reads `CLAUDE_CODE_ENTRYPOINT` to find out.
 - The page sends input only while it is attached to the session. Rex refuses input on a connection that isn't attached. Until then the page keeps typed keys. It never keeps mouse input, because a late click could land on something else.

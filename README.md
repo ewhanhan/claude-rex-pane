@@ -65,7 +65,7 @@ These work while the pane has the keyboard:
 | --- | --- |
 | Rex isn't running | Open the Rex app, then type `/rex-pane` again. |
 | Node 22 or newer was not found | Install [Node](https://nodejs.org), then type `/rex-pane` again. |
-| Rex could not be reconnected | Type `/rex-pane` again. If it still fails, the new message says why. |
+| Couldn’t reconnect | Type `/rex-pane` again. If it still fails, the new message says why. |
 | /rex-pane works only in the Claude desktop app | Open the session in the Code tab of the Claude desktop app. |
 | The page server did not start | The rest of the message says why. If it doesn't help, [open an issue](https://github.com/ewhanhan/claude-rex-pane/issues). |
 

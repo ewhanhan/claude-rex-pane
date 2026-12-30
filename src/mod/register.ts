@@ -14,13 +14,16 @@ const RECONNECT_TRIES = 5;
 const RETRY_MS = 1000;
 const SHORT_LIFE_MS = 10_000;
 
+const OPENED = "Terminal opened";
+
+const CLOSED = "Terminal closed, session still running";
+
 const NOT_RUNNING =
   "Rex isn't running. Open the Rex app, then try again. To install Rex, see https://www.superlogical.com/rex/docs/installation";
 
 const NOT_IN_APP = "/rex-pane works only in the Claude desktop app.";
 
-const NOT_RECONNECTED =
-  "Rex could not be reconnected. Type /rex-pane to try again.";
+const NOT_RECONNECTED = "Couldn’t reconnect. Type /rex-pane to try again.";
 
 const OUT_OF_SIGHT =
   "Rex is loaded, but it isn't on screen. Open this chat in the Claude app on the computer it runs on, then type /rex-pane again.";
@@ -95,7 +98,7 @@ const toggle = async ($: EngineInterface, pane: RexPane) => {
       server.value !== null &&
       (await closeShownPage($, server.value))
     ) {
-      return "Rex is closed here. Its session keeps running in Rex.";
+      return CLOSED;
     }
 
     if (!(await isRexRunning($))) {
@@ -107,7 +110,7 @@ const toggle = async ($: EngineInterface, pane: RexPane) => {
 
     const shownTab = await findShownTab($, page);
 
-    return shownTab === null ? OUT_OF_SIGHT : "Rex is open.";
+    return shownTab === null ? OUT_OF_SIGHT : OPENED;
   } catch (error) {
     return `Rex could not be opened. ${String(error)}`;
   }
@@ -140,7 +143,15 @@ export const register: Register = (on) => {
     proceed.called ? await proceed(call) : { deny: REFUSAL }
   );
 
-  on("command.run", { command: "rex-pane" }, async ($) => ({
-    text: await toggle($, pane),
-  }));
+  on("command.run", { command: "rex-pane" }, async ($) => {
+    const text = await toggle($, pane);
+
+    if (text !== OPENED && text !== CLOSED) {
+      return { text };
+    }
+
+    $.ui.toast(text);
+
+    return {};
+  });
 };
