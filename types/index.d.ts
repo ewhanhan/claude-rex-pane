@@ -5,6 +5,6 @@ export interface RexPage {
 
 declare module "claude-code" {
   interface PluginState {
-    "rex-pane": { page: RexPage };
+    "rex-pane": { answer: StateFamily<string>; page: RexPage };
   }
 }

@@ -1,3 +1,55 @@
+// src/mod/answer.ts
+const OPENED = "Terminal opened";
+const CLOSED = "Terminal closed, session still running";
+const NOT_IN_APP = "/rex-pane works only in the Claude desktop app.";
+const NOT_OPENED = "Rex could not be opened.";
+const NOT_RUNNING = "Rex isn't running. Open the Rex app, then try again. To install Rex, see https://www.superlogical.com/rex/docs/installation";
+const OUT_OF_SIGHT = "Rex is loaded, but it isn't on screen. Open this chat in the Claude app on the computer it runs on, then type /rex-pane again.";
+const WORKING = "Opening Rex…";
+const WAYS_OUT = [{
+	label: "Open Rex",
+	problem: NOT_RUNNING
+}, {
+	label: "Try again",
+	problem: NOT_OPENED
+}];
+/**
+* Draws the command's answer as the app does, with a button under a problem
+* that the button can solve. The outcome of a press takes the answer's place.
+*/
+const drawAnswer = async ($, row, draw, solve) => {
+	const answerRef = {
+		id: row.requestId,
+		key: "answer",
+		plugin: "rex-pane"
+	};
+	const { value: text = row.props.text } = await $.state.get(answerRef);
+	const answer = await draw({
+		...row,
+		props: {
+			...row.props,
+			text
+		}
+	});
+	const wayOut = WAYS_OUT.find(({ problem }) => text.includes(problem));
+	if (wayOut === void 0) return answer;
+	const { label } = wayOut;
+	const { Box, Button } = $.ui.resolve(row);
+	const onPress = async () => {
+		await $.state.set(answerRef, WORKING);
+		await $.state.set(answerRef, await solve(label));
+	};
+	return Box({
+		alignItems: "flex-start",
+		children: [answer, Button({
+			label,
+			onPress,
+			key: label
+		})],
+		flexDirection: "column",
+		gap: 1
+	});
+};
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js
 function jsonStringifyReplacer(_, value) {
 	if (typeof value === "bigint") return value.toString();
@@ -1425,6 +1477,9 @@ const reachesRex = async ($, call) => {
 const REX_SOCKET = "Library/Application Support/rex/server.sock";
 // src/mod/server.ts
 const NODE_MAJOR = 22;
+const REX_APP = "com.superlogical.rex";
+const REX_START_TRIES = 20;
+const REX_START_MS = 500;
 const START_MS = 1e4;
 const NO_OUTPUT = "It printed nothing. Try again. If this keeps happening, install the mod again.";
 const folders = /* @__PURE__ */ object({
@@ -1443,6 +1498,21 @@ const isRexRunning = async ($) => {
 	} catch {
 		return false;
 	}
+};
+const waitForRex = async ($, triesLeft = REX_START_TRIES) => {
+	if (triesLeft > 0 && !await isRexRunning($)) {
+		await $.clock.sleep(REX_START_MS);
+		await waitForRex($, triesLeft - 1);
+	}
+};
+const startRex = async ($) => {
+	const { exitCode } = await $.process.run([
+		"/usr/bin/open",
+		"-g",
+		"-b",
+		REX_APP
+	]);
+	if (exitCode === 0) await waitForRex($);
 };
 const isRecentNode = async ($, node) => {
 	try {
@@ -1518,10 +1588,7 @@ const startServer = async ($, onExit) => {
 const RECONNECT_TRIES = 5;
 const RETRY_MS = 1e3;
 const SHORT_LIFE_MS = 1e4;
-const NOT_RUNNING = "Rex isn't running. Open the Rex app, then try again. To install Rex, see https://www.superlogical.com/rex/docs/installation";
-const NOT_IN_APP = "/rex-pane works only in the Claude desktop app.";
-const NOT_RECONNECTED = "Rex could not be reconnected. Type /rex-pane to try again.";
-const OUT_OF_SIGHT = "Rex is loaded, but it isn't on screen. Open this chat in the Claude app on the computer it runs on, then type /rex-pane again.";
+const NOT_RECONNECTED = "Couldn’t reconnect. Type /rex-pane to try again.";
 const isDesktopApp = async ($) => {
 	return (await $.env.get("CLAUDE_CODE_ENTRYPOINT"))?.startsWith("claude-desktop") ?? false;
 };
@@ -1554,18 +1621,28 @@ const reconnect = async ($, pane, attempt = 0) => {
 		else if (tab.isOpen) $.ui.toast(NOT_RECONNECTED);
 	}
 };
-const toggle = async ($, pane) => {
+const open = async ($, pane) => {
+	if (!await isRexRunning($)) return NOT_RUNNING;
+	const page = await getServer($, pane);
+	await showPage($, page);
+	return await findShownTab($, page) === null ? OUT_OF_SIGHT : OPENED;
+};
+const close = async ($, pane) => {
+	const [server] = await Promise.allSettled([pane.server]);
+	return server.status === "fulfilled" && server.value !== null && await closeShownPage($, server.value);
+};
+const carryOut = async ($, pane, wish) => {
+	if (wish === "toggle" && await close($, pane)) return CLOSED;
+	if (wish === "Open Rex") await startRex($);
+	return await open($, pane);
+};
+const answer = async ($, pane, wish) => {
 	if (!await isDesktopApp($)) return NOT_IN_APP;
 	await Promise.allSettled([pane.reconnecting]);
 	try {
-		const [server] = await Promise.allSettled([pane.server]);
-		if (server.status === "fulfilled" && server.value !== null && await closeShownPage($, server.value)) return "Rex is closed here. Its session keeps running in Rex.";
-		if (!await isRexRunning($)) return NOT_RUNNING;
-		const page = await getServer($, pane);
-		await showPage($, page);
-		return await findShownTab($, page) === null ? OUT_OF_SIGHT : "Rex is open.";
+		return await carryOut($, pane, wish);
 	} catch (error) {
-		return `Rex could not be opened. ${String(error)}`;
+		return `${NOT_OPENED} ${String(error)}`;
 	}
 };
 const register = (on) => {
@@ -1585,6 +1662,15 @@ const register = (on) => {
 	on("tool.call", { tool: BROWSER_TOOLS }, async ($, call, proceed) => {
 		return !(proceed.origin.plugin === "rex-pane") && await reachesRex($, call) ? { deny: REFUSAL } : await proceed(call);
 	}).catch(async (_, call, proceed) => proceed.called ? await proceed(call) : { deny: REFUSAL });
-	on("command.run", { command: "rex-pane" }, async ($) => ({ text: await toggle($, pane) }));
+	on("command.run", { command: "rex-pane" }, async ($) => {
+		const text = await answer($, pane, "toggle");
+		if (text !== "Terminal opened" && text !== "Terminal closed, session still running") return { text };
+		$.ui.toast(text);
+		return {};
+	});
+	on("ui.render", {
+		component: "CommandOutput",
+		props: { command: "rex-pane" }
+	}, async ($, row, draw) => await drawAnswer($, row, draw, async (wayOut) => await answer($, pane, wayOut)));
 };
 export { register };
