@@ -75,7 +75,8 @@ const isReadable = (origin: string | null | undefined) =>
 export const listTabs = async ($: EngineInterface) => {
   const text = await callApp($, { tool: "mcp__Claude_Browser__tabs_context" });
 
-  return readBrowserTabs(text).map(({ origin, tabId }) => ({
+  return readBrowserTabs(text).map(({ isActive, origin, tabId }) => ({
+    isActive: isActive === true,
     isHidden: !isReadable(origin),
     isRex: origin?.startsWith(`http://${REX_HOST}:`) ?? false,
     origin,
@@ -83,17 +84,23 @@ export const listTabs = async ($: EngineInterface) => {
   }));
 };
 
-const findPage = async ($: EngineInterface) => {
-  const { value: previous } = await $.state.get(pageRef);
-
-  if (previous === undefined) {
-    return null;
-  }
-
+const findPage = async ($: EngineInterface, running?: PageServer) => {
+  const { value: saved } = await $.state.get(pageRef);
   const tabs = await listTabs($);
-  const tab = tabs.find(({ origin }) => origin === previous.origin);
+  const rexTabs = tabs.filter(({ isRex }) => isRex);
 
-  return tab === undefined ? null : { ...previous, tabId: tab.tabId };
+  const tab =
+    rexTabs.find(({ origin }) => origin === running?.origin) ??
+    rexTabs.find(({ isActive }) => isActive) ??
+    rexTabs.at(0);
+
+  return tab === undefined
+    ? null
+    : {
+        cwd: tab.origin === saved?.origin ? saved?.cwd : undefined,
+        origin: tab.origin,
+        tabId: tab.tabId,
+      };
 };
 
 const addressOf = (page: PageServer, cwd: string) =>
@@ -102,7 +109,7 @@ const addressOf = (page: PageServer, cwd: string) =>
 export const showPage = async ($: EngineInterface, page: PageServer) => {
   const cwd = await $.session.cwd();
   const url = addressOf(page, cwd);
-  const open = await findPage($);
+  const open = await findPage($, page);
 
   if (open === null) {
     await inFront(
@@ -120,7 +127,7 @@ export const showPage = async ($: EngineInterface, page: PageServer) => {
 };
 
 export const findShownTab = async ($: EngineInterface, page: PageServer) => {
-  const open = await findPage($);
+  const open = await findPage($, page);
 
   if (open === null || open.origin !== page.origin) {
     return null;
@@ -147,16 +154,15 @@ export const reconnectPage = async (
   $: EngineInterface,
   getPage: () => Promise<PageServer>
 ) => {
-  const open = await findPage($);
-
-  if (open === null) {
+  if ((await findPage($)) === null) {
     return;
   }
 
   const page = await getPage();
+  const open = await findPage($, page);
 
-  if (page.origin !== open.origin) {
-    const { cwd, tabId } = open;
+  if (open !== null && page.origin !== open.origin) {
+    const { cwd = await $.session.cwd(), tabId } = open;
     const url = addressOf(page, cwd);
     await callApp($, { tabId, url, tool: "mcp__Claude_Browser__navigate" });
     await $.state.set(pageRef, { cwd, origin: page.origin });

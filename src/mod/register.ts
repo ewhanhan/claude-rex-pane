@@ -17,6 +17,11 @@ const SHORT_LIFE_MS = 10_000;
 const NOT_RUNNING =
   "Rex isn't running. Open the Rex app, then try again. To install Rex, see https://www.superlogical.com/rex/docs/installation";
 
+const NOT_IN_APP = "/rex-pane works only in the Claude desktop app.";
+
+const NOT_RECONNECTED =
+  "Rex could not be reconnected. Type /rex-pane to try again.";
+
 const OUT_OF_SIGHT =
   "Rex is loaded, but it isn't on screen. Open this chat in the Claude app on the computer it runs on, then type /rex-pane again.";
 
@@ -24,6 +29,12 @@ interface RexPane {
   reconnecting: Promise<void> | null;
   server: Promise<PageServer> | null;
 }
+
+const isDesktopApp = async ($: EngineInterface) => {
+  const entrypoint = await $.env.get("CLAUDE_CODE_ENTRYPOINT");
+
+  return entrypoint?.startsWith("claude-desktop") ?? false;
+};
 
 const getServer = async ($: EngineInterface, pane: RexPane) => {
   const startedAt = await $.clock.now();
@@ -46,7 +57,13 @@ const getServer = async ($: EngineInterface, pane: RexPane) => {
 };
 
 const reconnect = async ($: EngineInterface, pane: RexPane, attempt = 0) => {
-  pane.reconnecting = reconnectPage($, async () => await getServer($, pane));
+  const tab = { isOpen: false };
+
+  pane.reconnecting = reconnectPage($, async () => {
+    tab.isOpen = true;
+
+    return await getServer($, pane);
+  });
 
   try {
     await pane.reconnecting;
@@ -57,11 +74,17 @@ const reconnect = async ($: EngineInterface, pane: RexPane, attempt = 0) => {
       $.clock.after(RETRY_MS * 2 ** attempt, () => {
         void reconnect($, pane, attempt + 1);
       });
+    } else if (tab.isOpen) {
+      $.ui.toast(NOT_RECONNECTED);
     }
   }
 };
 
 const toggle = async ($: EngineInterface, pane: RexPane) => {
+  if (!(await isDesktopApp($))) {
+    return NOT_IN_APP;
+  }
+
   await Promise.allSettled([pane.reconnecting]);
 
   try {
@@ -94,7 +117,9 @@ export const register: Register = (on) => {
   const pane: RexPane = { reconnecting: null, server: null };
 
   on("session.start", async ($, e, next) => {
-    void reconnect($, pane);
+    if (await isDesktopApp($)) {
+      void reconnect($, pane);
+    }
 
     await $.command.register({
       description: "Open Rex, or close it again",

@@ -1,7 +1,13 @@
 import { z } from "zod/mini";
 
 const browserSchema = z.object({
-  tabs: z.array(z.object({ origin: z.nullish(z.string()), tabId: z.string() })),
+  tabs: z.array(
+    z.object({
+      isActive: z.optional(z.boolean()),
+      origin: z.nullish(z.string()),
+      tabId: z.string(),
+    })
+  ),
 });
 
 const layoutSchema = z.object({

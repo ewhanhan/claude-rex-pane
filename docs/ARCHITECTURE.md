@@ -58,6 +58,7 @@ Keep `bench` and `src/server` in separate configs. `bench` loads the types of xt
 - A hidden page never creates a Rex session. Otherwise every folder opened in Claude would get one.
 - The mod opens or closes the pane only for `/rex-pane`. It may reload a tab that is already open, when the page server has a new address.
 - Claude's Browser tools must not touch the Rex tab, because they could type into the user's shell. `src/mod/guard.ts` refuses those calls. The mod also refuses a call when that check fails. The app can hide a tab's address, and such a tab could be Rex, so the mod refuses calls on it too. A call that names no tab acts on the tab in front, so the mod refuses it while Rex is open. A `serverId` doesn't name a tab.
+- The mod works only in the Claude desktop app, because other places have no Browser pane. Elsewhere it starts nothing, and `/rex-pane` says where it works. `src/mod/register.ts` reads `CLAUDE_CODE_ENTRYPOINT` to find out.
 - The page sends input only while it is attached to the session. Rex refuses input on a connection that isn't attached. Until then the page keeps typed keys. It never keeps mouse input, because a late click could land on something else.
 - The page never sends a key twice, because that could run a command twice.
 - While Rex is disconnected, the buttons that need Rex are disabled. A shortcut that needs Rex shows a notice. The page never saves the action for later, because a pane that closes by itself could surprise the person. Zoom, focus, and the current tab belong to the page, so they still work.
@@ -75,7 +76,7 @@ Change these with care, because something outside the program relies on each one
 - **The install address.** People install `rex-pane@ewhanhan` from the `release` branch. `.claude-plugin/marketplace.json` names the branch, and `.github/workflows/release.yml` fills it with the built mod. Don't rename the plugin, the marketplace, or the branch, because people who already installed the mod would stop getting updates.
 - **The inside of xterm.js.** `src/web/replies.ts` listens to an internal event, and `vite.config.ts` corrects two functions. The version is pinned for this reason. When you update it, the build and the tests stop if these parts are gone. Also try mouse hover by hand, because an open pull request of xterm.js (6430) stops counting it as typed input.
 
-Nothing else is a boundary. In particular, `PluginState["rex-pane"]` in `plugin/types` is the mod's own note about its open tab. Only `src/mod/browser.ts` reads it.
+Nothing else is a boundary. In particular, `PluginState["rex-pane"]` in `plugin/types` is the mod's own note about its open tab. The note can be missing while the tab is open. Only `src/mod/browser.ts` reads it.
 
 ## Folders inside the page
 
@@ -129,6 +130,9 @@ Keep the names `app.ts`, `server.ts`, and `register.ts` for the entries. The bui
 - Node can print a warning before the page server prints its address, and the address can come in pieces. `src/mod/server.ts` reads up to the first full line on stdout. It gives up after 10 seconds, or when that line isn't an address.
 - Claude's tools can add prose after their JSON. `src/mod/panes.ts` reads only the JSON part.
 - The app can list a tab without a loaded page, for example after an idle session is opened again. It refuses to select such a tab. `src/mod/browser.ts` loads the page first, and selects the tab after that.
+- The Rex tab can outlive the mod's note about it, for example when a session restarts or after `/clear`. `src/mod/browser.ts` finds the tab by its `rex.localhost` address. It can't know which folder the tab shows, so it loads the session's current folder.
+- The app can leave a tab without a loaded page out of its list, for example after the app itself restarts. The mod can't find such a Rex tab, so `/rex-pane` opens another one.
+- More than one Rex tab can be open. The mod uses the one that the running page server serves, or else the one in front.
 - Rex can leave out most fields. The schemas in `src/web/api.ts` mark those fields as optional.
 - Rex's settings can be missing or unknown. `src/server/appearance.ts` has a default for each one.
 

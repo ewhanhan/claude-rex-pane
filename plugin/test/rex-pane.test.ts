@@ -20,12 +20,15 @@ interface Tab {
 interface World {
   readonly calls: string[];
   closedServers: number;
+  readonly entrypoint: string;
   front: string;
   readonly hasRex: boolean;
   readonly hasServer: boolean;
   isOnScreen: boolean;
   readonly isServerStuck: boolean;
   isServerUp: boolean;
+  isStateLost: boolean;
+  readonly losesTabsAtStart: boolean;
   readonly nodeVersion: string;
   readonly printsFirst: ChildPiece[];
   readyAt: number;
@@ -33,6 +36,7 @@ interface World {
   serverStarts: number;
   shown: string;
   readonly tabs: Tab[];
+  readonly toasts: string[];
 }
 
 const answer = (text: string) => ({ text, result: text });
@@ -53,12 +57,15 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
   const world: World = {
     calls: [],
     closedServers: 0,
+    entrypoint: "claude-desktop",
     front: "",
     hasRex: true,
     hasServer: true,
     isOnScreen: true,
     isServerStuck: false,
     isServerUp: false,
+    isStateLost: false,
+    losesTabsAtStart: false,
     nodeVersion: "v26.15.1",
     printsFirst: [],
     readyAt: 0,
@@ -66,10 +73,14 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
     serverStarts: 0,
     shown: "none",
     tabs: [],
+    toasts: [],
     ...options,
   };
 
-  mock.env(on, { HOME: "/Users/me" });
+  mock.env(on, {
+    CLAUDE_CODE_ENTRYPOINT: world.entrypoint,
+    HOME: "/Users/me",
+  });
 
   const pass = async (ms: number): Promise<void> => {
     if (ms > 0) {
@@ -113,6 +124,16 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
   on("session.start", (_$, event) => ({ cwd: event.cwd }));
   on("session.cwd", () => ({ value: "/Users/me/dev/app" }));
   on("ui.log", () => nothing());
+  on("ui.toast", (_$, event) => {
+    world.toasts.push(event.text);
+
+    return nothing();
+  });
+  on("state.get", { plugin: "rex-pane" }, async (_$, event, next) =>
+    world.isStateLost
+      ? { value: { ...nothing(), version: 0 } }
+      : await next(event)
+  );
   on("process.hookEnv", () => ({
     value: { CLAUDE_PLUGIN_DATA: "/data", CLAUDE_PLUGIN_ROOT: "/mod" },
   }));
@@ -132,6 +153,11 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
   );
   on("process.open", (_$, event) => {
     world.serverStarts += 1;
+
+    if (world.losesTabsAtStart) {
+      world.tabs.length = 0;
+    }
+
     world.serverCommand = event.argv.join(" ");
 
     return { value: { pid: world.serverStarts } };
@@ -190,7 +216,11 @@ const createWorld = (on: On, options: Partial<World> = {}) => {
     return answer(
       world.tabs.length > 0
         ? JSON.stringify({
-            tabs: world.tabs.map(({ origin, tabId }) => ({ origin, tabId })),
+            tabs: world.tabs.map(({ origin, tabId }) => ({
+              isActive: tabId === world.front,
+              origin,
+              tabId,
+            })),
           })
         : CLOSED_BROWSER
     );
@@ -599,6 +629,167 @@ describe("a Rex tab that came back without its page", () => {
     expect(world.tabs).toHaveLength(2);
     expect(world.front).toBe("tab-1");
     expect(world.serverStarts).toBe(1);
+  });
+});
+
+const oldRex = {
+  isUnloaded: true,
+  origin: "http://rex.localhost:4999",
+  tabId: "old-rex",
+};
+
+describe("a Rex tab that an earlier process opened", () => {
+  test("reconnects in place when the session starts", async ($, on) => {
+    const { pass, world } = createWorld(on, { tabs: [{ ...oldRex }] });
+    world.shown = "diff";
+    await boot($);
+    await pass(SECOND);
+
+    expect(world.calls).toEqual(["load page"]);
+    expect(world.tabs).toEqual([
+      { isUnloaded: false, origin: firstOrigin, tabId: "old-rex" },
+    ]);
+    expect(world.shown).toBe("diff");
+  });
+
+  test("comes to the front with /rex-pane, without a second tab", async ($, on) => {
+    const { pass, world } = createWorld(on, {
+      tabs: [{ ...oldRex }, { ...site }],
+    });
+
+    await boot($);
+    const text = run($);
+    await pass(2 * SECOND);
+
+    expect(await text).toBe("Rex is open.");
+    expect(world.tabs.map(({ tabId }) => tabId)).toEqual(["old-rex", "site"]);
+    expect(world.front).toBe("old-rex");
+    expect(world.shown).toBe("preview");
+  });
+});
+
+describe("two old Rex tabs", () => {
+  test("only the one in front reconnects", async ($, on) => {
+    const { pass, world } = createWorld(on, {
+      front: "front-rex",
+      tabs: [{ ...oldRex }, { ...oldRex, tabId: "front-rex" }],
+    });
+
+    await boot($);
+    await pass(SECOND);
+
+    expect(world.calls).toEqual(["load page"]);
+    expect(world.tabs.map(({ origin }) => origin)).toEqual([
+      oldRex.origin,
+      firstOrigin,
+    ]);
+  });
+});
+
+describe("a Rex tab that is closed while the page server starts", () => {
+  test("stays closed", async ($, on) => {
+    const { pass, world } = createWorld(on, {
+      losesTabsAtStart: true,
+      tabs: [{ ...oldRex }],
+    });
+
+    await boot($);
+    await pass(SECOND);
+
+    expect(world.serverStarts).toBe(1);
+    expect(world.calls).toEqual([]);
+  });
+});
+
+describe("a Rex tab after /clear", () => {
+  test("still closes with /rex-pane", async ($, on) => {
+    const { pass, world } = createWorld(on, { tabs: [{ ...site }] });
+    await boot($);
+    const opened = run($);
+    await pass(SECOND);
+    await opened;
+    world.isStateLost = true;
+    const closed = run($);
+    await pass(SECOND);
+
+    expect(await closed).toContain("Rex is closed here.");
+    expect(world.tabs).toEqual([site]);
+  });
+
+  test("closes, and not an older Rex tab beside it", async ($, on) => {
+    const { pass, world } = createWorld(on);
+    await boot($);
+    const opened = run($);
+    await pass(SECOND);
+    await opened;
+    world.tabs.unshift({ ...oldRex });
+    world.isStateLost = true;
+    const closed = run($);
+    await pass(SECOND);
+
+    expect(await closed).toContain("Rex is closed here.");
+    expect(world.tabs).toEqual([oldRex]);
+  });
+
+  test("is loaded again when it is hidden, for the current folder", async ($, on) => {
+    const { pass, world } = createWorld(on);
+    await boot($);
+    const opened = run($);
+    await pass(SECOND);
+    await opened;
+    world.isStateLost = true;
+    world.shown = "diff";
+    world.calls.length = 0;
+    const again = run($);
+    await pass(SECOND);
+
+    expect(await again).toBe("Rex is open.");
+    expect(world.calls).toContain("load page");
+    expect(world.tabs).toHaveLength(1);
+    expect(world.shown).toBe("preview");
+  });
+});
+
+describe("a Rex tab that can't be reconnected", () => {
+  test("is reported once, after the last try", async ($, on) => {
+    const { pass, world } = createWorld(on, {
+      hasServer: false,
+      tabs: [{ ...oldRex }],
+    });
+
+    await boot($);
+    await pass(20 * SECOND);
+
+    expect(world.toasts).toEqual([]);
+
+    await pass(40 * SECOND);
+
+    expect(world.toasts).toHaveLength(1);
+    expect(world.toasts[0]).toContain("/rex-pane");
+  });
+
+  test("is not reported when the tabs can't be read", async ($, on) => {
+    const { pass, world } = createWorld(on, { readyAt: 600 * SECOND });
+    await boot($);
+    await pass(60 * SECOND);
+
+    expect(world.toasts).toEqual([]);
+  });
+});
+
+describe("outside the Claude desktop app", () => {
+  test("nothing runs, and /rex-pane says where it works", async ($, on) => {
+    const { pass, world } = createWorld(on, {
+      entrypoint: "cli",
+      tabs: [{ ...oldRex }],
+    });
+
+    await boot($);
+    await pass(5 * SECOND);
+
+    expect(await run($)).toContain("only in the Claude desktop app");
+    expect(world.calls).toEqual([]);
+    expect(world.serverStarts).toBe(0);
   });
 });
 
