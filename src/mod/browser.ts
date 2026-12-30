@@ -8,6 +8,8 @@ import type { PageServer } from "./server.ts";
 const SHOW_RETRY_MS = 25;
 const SHOW_TRIES = 10;
 
+const BLANK_OR_OPAQUE = new Set<unknown>(["", "null"]);
+
 const pageRef = { key: "page", plugin: "rex-pane" } as const;
 
 type AppCall = Parameters<EngineInterface["tool"]["call"]>[0];
@@ -67,10 +69,14 @@ const selectOrLoad = async ($: EngineInterface, tab: Tab) => {
   }
 };
 
+const isReadable = (origin: string | null | undefined) =>
+  BLANK_OR_OPAQUE.has(origin) || URL.canParse(origin ?? "");
+
 export const listTabs = async ($: EngineInterface) => {
   const text = await callApp($, { tool: "mcp__Claude_Browser__tabs_context" });
 
   return readBrowserTabs(text).map(({ origin, tabId }) => ({
+    isHidden: !isReadable(origin),
     isRex: origin?.startsWith(`http://${REX_HOST}:`) ?? false,
     origin,
     tabId,

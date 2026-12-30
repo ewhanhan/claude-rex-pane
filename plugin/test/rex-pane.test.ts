@@ -684,6 +684,50 @@ describe("Claude's Browser tools", () => {
     expect(world.calls).toEqual([]);
   });
 
+  for (const target of [{ tabId: "" }, { serverId: "preview-session" }]) {
+    test(`cannot act on the tab in front through ${JSON.stringify(target)}`, async ($, on) => {
+      const world = await openBesideSite($, on);
+      const input = { ...target, ...typing };
+
+      const direct = await $.tool.call({
+        tool: "mcp__Claude_Browser__computer",
+        ...input,
+      });
+
+      const batched = await $.tool.call({
+        actions: [{ input, name: "computer" }],
+        tool: "mcp__Claude_Browser__browser_batch",
+      });
+
+      expect(direct.deny).toContain("Rex");
+      expect(batched.deny).toContain("Rex");
+      expect(world.calls).toEqual([]);
+    });
+  }
+
+  test("still work on an artifact, which is outside the Browser pane", async ($, on) => {
+    const world = await openBesideSite($, on);
+    await $.tool.call({
+      action: "screenshot",
+      serverId: "html-preview-1",
+      tool: "mcp__Claude_Browser__computer",
+    });
+
+    expect(world.calls).toEqual(["computer"]);
+  });
+
+  test("still work on a named tab of a dev server", async ($, on) => {
+    const world = await openBesideSite($, on);
+    await $.tool.call({
+      serverId: "dev-server",
+      tabId: "site",
+      tool: "mcp__Claude_Browser__computer",
+      ...typing,
+    });
+
+    expect(world.calls).toEqual(["computer"]);
+  });
+
   test("still work on their own tabs", async ($, on) => {
     const world = await openBesideSite($, on);
     const input = { tabId: "site", ...typing };
@@ -694,6 +738,53 @@ describe("Claude's Browser tools", () => {
     });
 
     expect(world.calls).toEqual(["computer", "browser_batch"]);
+  });
+
+  test("cannot act on a tab whose address the app hides", async ($, on) => {
+    const { world } = createWorld(on, {
+      tabs: [
+        { ...site },
+        {
+          origin: "a page whose address isn't shown in this session",
+          tabId: "hidden",
+        },
+      ],
+    });
+
+    await boot($);
+    const computer = "mcp__Claude_Browser__computer";
+    const front = await $.tool.call({ tool: computer, ...typing });
+
+    const named = await $.tool.call({
+      tabId: "hidden",
+      tool: computer,
+      ...typing,
+    });
+
+    expect(front.deny).toContain("Rex");
+    expect(named.deny).toContain("Rex");
+    expect(world.calls).toEqual([]);
+
+    await $.tool.call({ tabId: "site", tool: computer, ...typing });
+
+    expect(world.calls).toEqual(["computer"]);
+  });
+
+  test("still work on a tab without an address", async ($, on) => {
+    const { world } = createWorld(on, {
+      tabs: [
+        { origin: "", tabId: "blank" },
+        { origin: "null", tabId: "opaque" },
+      ],
+    });
+
+    await boot($);
+
+    const computer = "mcp__Claude_Browser__computer";
+    await $.tool.call({ tabId: "blank", tool: computer, ...typing });
+    await $.tool.call({ tabId: "opaque", tool: computer, ...typing });
+
+    expect(world.calls).toEqual(["computer", "computer"]);
   });
 
   test("need no tab name while Rex is closed", async ($, on) => {
